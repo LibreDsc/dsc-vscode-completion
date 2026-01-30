@@ -1,0 +1,71 @@
+{
+	"name": "dsc-vscode-completion-provider",
+	"displayName": "Desired State Configuration Completion",
+	"version": "2026.1.0",
+	"publisher": "LibreDsc",
+	"license": "MIT",
+	"icon": "icon.png",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/LibreDsc/dsc-vscode-completion"
+	},
+	"engines": {
+		"vscode": "^1.108.0"
+	},
+	"categories": [
+		"Other"
+	],
+	"activationEvents": [
+		"onLanguage:yaml",
+		"workspaceContains:**/*.dsc.yaml",
+		"workspaceContains:**/*.dsc.yml",
+		"workspaceContains:**/*.dsc.config.yaml",
+		"workspaceContains:**/*.dsc.config.yml"
+	],
+	"contributes": {
+		"languages": [
+			{
+				"id": "yaml",
+				"extensions": [
+					".dsc.yaml",
+					".dsc.yml",
+					".dsc.config.yaml",
+					".dsc.config.yml"
+				]
+			}
+		],
+		"commands": [
+			{
+				"command": "dsc.clearCache",
+				"title": "DSC: Clear Cache"
+			}
+		]
+	},
+	"main": "./out/extension.js",
+	"scripts": {
+		"vscode:prepublish": "npm run esbuild-base -- --minify",
+		"esbuild-base": "esbuild ./src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node",
+		"compile": "npm run esbuild-base -- --sourcemap",
+		"lint": "eslint \"src/**/*.ts\"",
+		"watch": "npm run esbuild-base -- --sourcemap --watch",
+		"test": "node ./out/test/runTests.js",
+		"test:unit": "mocha --require ts-node/register test/**/*.test.ts"
+	},
+	"devDependencies": {
+		"@types/mocha": "^10.0.0",
+		"@types/node": "^18",
+		"@types/vscode": "^1.85.0",
+		"@typescript-eslint/eslint-plugin": "^8.54.0",
+		"@typescript-eslint/parser": "^8.54.0",
+		"@vscode/test-electron": "^2.3.9",
+		"esbuild": "^0.20.0",
+		"eslint": "^8.57.0",
+		"mocha": "^10.2.0",
+		"ts-node": "^10.9.2",
+		"typescript": "^5.3.3"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/sdk": "^1.25.3",
+		"yaml": "^2.3.4"
+	}
+}
