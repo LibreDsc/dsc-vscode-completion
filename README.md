@@ -12,7 +12,7 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Property completion**: IntelliSense for resource properties at any depth, including nested objects and arrays of objects, with type information and descriptions
 - **Value completion**: Contextual suggestions for property values including enums, booleans, defaults and type hints
 - **Document structure completion**: Top-level sections, resource instance keys such as `dependsOn` and `directives`, parameter types and `resourceId()` entries for `dependsOn`
-- **Expression support**: Function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines
+- **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines
 - **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear
 - **Hover**: Documentation for properties, resource types, functions, parameters and variables
 - **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side
@@ -69,6 +69,7 @@ An unsaved document is passed to `dsc` as it is on screen. If the document decla
 | `dsc.discovery.useMcp`           | `true`  | Use the MCP server built into `dsc` to read resource schemas in bulk.                                                                            |
 | `dsc.validation.enabled`         | `true`  | Report problems in configuration documents.                                                                                                      |
 | `dsc.codeLens.enabled`           | `true`  | Show the run commands above configuration documents and resource instances.                                                                      |
+| `dsc.semanticHighlighting.enabled` | `true` | Highlight DSC expressions (`[...]`) inside configuration documents.                                                                            |
 | `dsc.run.traceLevel`             | `warn`  | Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel.                           |
 
 ## Requirements

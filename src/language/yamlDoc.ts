@@ -208,9 +208,9 @@ export function walk(parsed: ParsedDocument, visitor: Visitor): void {
 }
 
 /**
- * Maps offsets inside a scalar's *value* to offsets in the document, accounting for quotes and
- * escapes. Returns undefined for scalars that span lines (folded and block scalars), where a
- * precise mapping isn't worth the complexity; callers fall back to the whole node.
+ * Maps offsets inside a scalar's *value* to offsets in the document, accounting for quotes,
+ * escapes, line folding, and block scalar indentation. Returns undefined if the source cannot be
+ * reliably aligned with `scalar.value`; callers fall back to the whole node.
  */
 export function valueOffsetMapper(parsed: ParsedDocument, scalar: Scalar): ((valueOffset: number) => number) | undefined {
     const range = rangeOf(scalar);
@@ -218,38 +218,265 @@ export function valueOffsetMapper(parsed: ParsedDocument, scalar: Scalar): ((val
         return undefined;
     }
     const raw = parsed.text.slice(range.start, range.end);
-    if (/[\r\n]/.test(raw)) {
-        return undefined;
-    }
-
+    const val = scalar.value;
     const offsets: number[] = [];
+
     if (scalar.type === Scalar.QUOTE_DOUBLE || (parsed.isJson && raw.startsWith('"'))) {
-        for (let i = 1; i < raw.length - 1; i++) {
-            offsets.push(range.start + i);
-            if (raw[i] === '\\') {
+        if (raw.length < 2 || raw[0] !== '"' || raw[raw.length - 1] !== '"') {
+            return undefined;
+        }
+        let i = 1;
+        const limit = raw.length - 1;
+        let lastNonSpace = 0;
+        while (i < limit) {
+            const ch = raw[i];
+            if (ch === '\r' || ch === '\n') {
+                offsets.length = lastNonSpace;
+                let newlines = 0;
+                while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
+                    if (raw[i] === '\r') {
+                        newlines++;
+                        if (raw[i + 1] === '\n') {
+                            i++;
+                        }
+                        i++;
+                    } else if (raw[i] === '\n') {
+                        newlines++;
+                        i++;
+                    } else {
+                        i++;
+                    }
+                }
+                if (newlines === 1) {
+                    offsets.push(range.start + i);
+                } else {
+                    for (let n = 1; n < newlines; n++) {
+                        offsets.push(range.start + i);
+                    }
+                }
+                lastNonSpace = offsets.length;
+                continue;
+            }
+            if (ch === '\\') {
                 const next = raw[i + 1];
-                i += next === 'x' ? 3 : next === 'u' ? 5 : next === 'U' ? 9 : 1;
+                if (next === '\r' || next === '\n') {
+                    i += 2;
+                    if (next === '\r' && raw[i] === '\n') {
+                        i++;
+                    }
+                    while (i < limit && (raw[i] === ' ' || raw[i] === '\t')) {
+                        i++;
+                    }
+                    lastNonSpace = offsets.length;
+                    continue;
+                }
+                offsets.push(range.start + i);
+                if (next === 'U') {
+                    const cp = parseInt(raw.slice(i + 2, i + 10), 16);
+                    if (cp > 0xffff) {
+                        offsets.push(range.start + i);
+                    }
+                    i += 10;
+                } else {
+                    i += next === 'x' ? 4 : next === 'u' ? 6 : 2;
+                }
+                lastNonSpace = offsets.length;
+                continue;
+            }
+            offsets.push(range.start + i);
+            i++;
+            if (ch !== ' ' && ch !== '\t') {
+                lastNonSpace = offsets.length;
             }
         }
         offsets.push(range.start + raw.length - 1);
     } else if (scalar.type === Scalar.QUOTE_SINGLE) {
-        for (let i = 1; i < raw.length - 1; i++) {
+        if (raw.length < 2 || raw[0] !== "'" || raw[raw.length - 1] !== "'") {
+            return undefined;
+        }
+        let i = 1;
+        const limit = raw.length - 1;
+        let lastNonSpace = 0;
+        while (i < limit) {
+            const ch = raw[i];
+            if (ch === '\r' || ch === '\n') {
+                offsets.length = lastNonSpace;
+                let newlines = 0;
+                while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
+                    if (raw[i] === '\r') {
+                        newlines++;
+                        if (raw[i + 1] === '\n') {
+                            i++;
+                        }
+                        i++;
+                    } else if (raw[i] === '\n') {
+                        newlines++;
+                        i++;
+                    } else {
+                        i++;
+                    }
+                }
+                if (newlines === 1) {
+                    offsets.push(range.start + i);
+                } else {
+                    for (let n = 1; n < newlines; n++) {
+                        offsets.push(range.start + i);
+                    }
+                }
+                lastNonSpace = offsets.length;
+                continue;
+            }
+            if (ch === "'" && raw[i + 1] === "'") {
+                offsets.push(range.start + i);
+                i += 2;
+                lastNonSpace = offsets.length;
+                continue;
+            }
             offsets.push(range.start + i);
-            if (raw[i] === "'" && raw[i + 1] === "'") {
-                i++;
+            i++;
+            if (ch !== ' ' && ch !== '\t') {
+                lastNonSpace = offsets.length;
             }
         }
         offsets.push(range.start + raw.length - 1);
     } else if (scalar.type === Scalar.PLAIN || scalar.type === undefined) {
-        for (let i = 0; i <= raw.length; i++) {
+        let i = 0;
+        let lastNonSpace = 0;
+        while (i < raw.length) {
+            const ch = raw[i];
+            if (ch === '\r' || ch === '\n') {
+                offsets.length = lastNonSpace;
+                let newlines = 0;
+                while (i < raw.length && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
+                    if (raw[i] === '\r') {
+                        newlines++;
+                        if (raw[i + 1] === '\n') {
+                            i++;
+                        }
+                        i++;
+                    } else if (raw[i] === '\n') {
+                        newlines++;
+                        i++;
+                    } else {
+                        i++;
+                    }
+                }
+                if (newlines === 1) {
+                    offsets.push(range.start + i);
+                } else {
+                    for (let n = 1; n < newlines; n++) {
+                        offsets.push(range.start + i);
+                    }
+                }
+                lastNonSpace = offsets.length;
+                continue;
+            }
             offsets.push(range.start + i);
+            i++;
+            if (ch !== ' ' && ch !== '\t') {
+                lastNonSpace = offsets.length;
+            }
         }
+        offsets.push(range.start + raw.length);
+    } else if (scalar.type === Scalar.BLOCK_LITERAL || scalar.type === Scalar.BLOCK_FOLDED) {
+        const firstNl = raw.search(/\r?\n/);
+        if (firstNl < 0) {
+            return undefined;
+        }
+        const header = raw.slice(0, firstNl).replace(/#.*$/, '');
+        const chomp = header.includes('-') ? 'strip' : header.includes('+') ? 'keep' : 'clip';
+        const bodyStart = firstNl + (raw[firstNl] === '\r' && raw[firstNl + 1] === '\n' ? 2 : 1);
+
+        const lines: { start: number; end: number }[] = [];
+        let pos = bodyStart;
+        while (pos <= raw.length) {
+            const rest = raw.slice(pos);
+            const match = rest.match(/\r?\n/);
+            const lineEnd = match && match.index !== undefined ? pos + match.index : raw.length;
+            lines.push({ start: pos, end: lineEnd });
+            if (!match) {
+                break;
+            }
+            pos = lineEnd + match[0].length;
+        }
+
+        const firstContentIdx = lines.findIndex(line => /[^ ]/.test(raw.slice(line.start, line.end)));
+        if (firstContentIdx < 0) {
+            return undefined;
+        }
+        const firstLine = raw.slice(lines[firstContentIdx].start, lines[firstContentIdx].end);
+        const rawLead = (firstLine.match(/^ */) ?? [''])[0].length;
+        const valMatch = val.match(/^\n*( *)\S/);
+        const valLead = valMatch ? valMatch[1].length : 0;
+        const indent = rawLead - valLead;
+        if (indent < 0) {
+            return undefined;
+        }
+
+        const isLineEmpty = (li: number): boolean => {
+            const lineStr = raw.slice(lines[li].start, lines[li].end);
+            return lineStr.length <= indent || !/[^ ]/.test(lineStr.slice(indent));
+        };
+        let lastNonEmpty = lines.length - 1;
+        while (lastNonEmpty >= 0 && isLineEmpty(lastNonEmpty)) {
+            lastNonEmpty--;
+        }
+        const endLine = chomp === 'keep' ? lines.length - 1 : lastNonEmpty;
+
+        if (scalar.type === Scalar.BLOCK_LITERAL) {
+            for (let li = 0; li <= endLine; li++) {
+                const line = lines[li];
+                const lineStr = raw.slice(line.start, line.end);
+                const strip = Math.min(indent, (lineStr.match(/^ */) ?? [''])[0].length);
+                for (let ci = strip; ci < lineStr.length; ci++) {
+                    offsets.push(range.start + line.start + ci);
+                }
+                if ((li < endLine || chomp !== 'strip') && offsets.length < val.length) {
+                    offsets.push(range.start + line.end);
+                }
+            }
+        } else {
+            const isMoreIndented = (li: number): boolean => {
+                const lineStr = raw.slice(lines[li].start, lines[li].end);
+                return lineStr.length > indent && lineStr[indent] === ' ';
+            };
+            const nextNonEmptyIsMoreIndented = (from: number): boolean => {
+                for (let j = from; j <= endLine; j++) {
+                    if (!isLineEmpty(j)) {
+                        return isMoreIndented(j);
+                    }
+                }
+                return false;
+            };
+            for (let li = 0; li <= endLine; li++) {
+                const line = lines[li];
+                const lineStr = raw.slice(line.start, line.end);
+                const empty = isLineEmpty(li);
+                if (!empty) {
+                    const strip = Math.min(indent, (lineStr.match(/^ */) ?? [''])[0].length);
+                    for (let ci = strip; ci < lineStr.length; ci++) {
+                        offsets.push(range.start + line.start + ci);
+                    }
+                }
+                if (li === endLine) {
+                    if (chomp !== 'strip' && offsets.length < val.length) {
+                        offsets.push(range.start + line.end);
+                    }
+                    break;
+                }
+                const nextEmpty = isLineEmpty(li + 1);
+                if (empty || isMoreIndented(li) || isMoreIndented(li + 1) || !nextEmpty || nextNonEmptyIsMoreIndented(li + 1)) {
+                    offsets.push(range.start + line.end);
+                }
+            }
+        }
+        offsets.push(range.end);
     } else {
         return undefined;
     }
 
     // One entry per value character plus one for the end; anything else means the scan went wrong.
-    if (offsets.length !== scalar.value.length + 1) {
+    if (offsets.length !== val.length + 1) {
         return undefined;
     }
     return (valueOffset: number) => offsets[Math.max(0, Math.min(valueOffset, offsets.length - 1))];
