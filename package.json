@@ -212,29 +212,9 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"type": [
-						"entity.name.type",
-						"support.type",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
 					"function": [
 						"entity.name.function",
 						"support.function",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"parameter": [
-						"variable.parameter",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"variable": [
-						"variable.other.readwrite",
-						"entity.name.variable",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
@@ -269,29 +249,9 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"type": [
-						"entity.name.type",
-						"support.type",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
 					"function": [
 						"entity.name.function",
 						"support.function",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"parameter": [
-						"variable.parameter",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"variable": [
-						"variable.other.readwrite",
-						"entity.name.variable",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
@@ -326,29 +286,9 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"type": [
-						"entity.name.type",
-						"support.type",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
 					"function": [
 						"entity.name.function",
 						"support.function",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"parameter": [
-						"variable.parameter",
-						"meta.embedded",
-						"meta.template.expression",
-						"meta.embedded.expression"
-					],
-					"variable": [
-						"variable.other.readwrite",
-						"entity.name.variable",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
