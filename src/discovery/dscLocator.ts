@@ -4,30 +4,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ExecutableKind, findDscInPath, resolveExecutableKind } from '../dscLocatorUtils';
 import { Log } from '../types';
 
-type Executable = 'file' | 'alias' | undefined;
-
-/**
- * Checks whether a path can be run. On Windows a Store install puts an App Execution Alias in
- * `%LocalAppData%\Microsoft\WindowsApps`: a reparse point that can be started but not opened,
- * so `stat` fails on it while `lstat` reports a link.
- */
-function executableKind(candidate: string): Executable {
-    try {
-        return fs.statSync(candidate).isFile() ? 'file' : undefined;
-    } catch {
-        if (process.platform !== 'win32') {
-            return undefined;
-        }
-        try {
-            const link = fs.lstatSync(candidate);
-            return link.isSymbolicLink() || link.isFile() ? 'alias' : undefined;
-        } catch {
-            return fs.existsSync(candidate) ? 'alias' : undefined;
-        }
-    }
-}
+type Executable = ExecutableKind | undefined;
 
 function isDirectory(candidate: string): boolean {
     try {
@@ -75,7 +55,7 @@ export class DscLocator {
         if (configured) {
             const expanded = configured.startsWith('~') ? path.join(os.homedir(), configured.slice(1)) : configured;
             const candidate = isDirectory(expanded) ? path.join(expanded, executable) : expanded;
-            const kind = executableKind(candidate);
+            const kind = resolveExecutableKind(candidate);
             if (kind) {
                 this.log.debug(`Using dsc from the dsc.path setting: ${candidate}`);
                 return { path: candidate, kind };
@@ -83,16 +63,10 @@ export class DscLocator {
             this.log.warn(`The dsc.path setting points to '${configured}', which is not a dsc executable. Falling back to PATH.`);
         }
 
-        for (const directory of (process.env.PATH || '').split(path.delimiter)) {
-            if (!directory) {
-                continue;
-            }
-            const candidate = path.join(directory, executable);
-            const kind = executableKind(candidate);
-            if (kind) {
-                this.log.debug(`Found dsc at: ${candidate}${kind === 'alias' ? ' (App Execution Alias)' : ''}`);
-                return { path: candidate, kind };
-            }
+        const location = findDscInPath(process.env.PATH || '');
+        if (location) {
+            this.log.debug(`Found dsc at: ${location.dscPath}${location.kind === 'alias' ? ' (App Execution Alias)' : ''}`);
+            return { path: location.dscPath, kind: location.kind };
         }
 
         this.log.warn('The dsc executable was not found in PATH. Install Microsoft DSC or set dsc.path.');
