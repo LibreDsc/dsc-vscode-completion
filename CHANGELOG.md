@@ -4,6 +4,13 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+## [2026.3.0] - 2026-12-04
+
+### Fixed
+
+- **Microsoft Store installs of `dsc`**: the App Execution Alias in `%LocalAppData%\Microsoft\WindowsApps` is recognised by checking the executable it points to. A broken or inaccessible link named `dsc.exe`, in `PATH` or in `dsc.path`, is skipped and no longer hides a working `dsc` further down ([#2](https://github.com/LibreDsc/dsc-vscode-completion/pull/2))
+- `PATH` entries on Windows that are wrapped in quotes or padded with spaces are searched as well
+
 ## [2026.2.0] - 2026-12-04
 
 ### Added
