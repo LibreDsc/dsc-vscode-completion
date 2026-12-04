@@ -158,6 +158,11 @@
 					"default": true,
 					"markdownDescription": "Show the run commands above configuration documents and resource instances."
 				},
+				"dsc.semanticHighlighting.enabled": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Highlight DSC expressions (`[...]`) inside configuration documents."
+				},
 				"dsc.run.traceLevel": {
 					"type": "string",
 					"enum": [
@@ -171,7 +176,66 @@
 					"markdownDescription": "Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel."
 				}
 			}
-		}
+		},
+		"semanticTokenTypes": [
+			{
+				"id": "dscExpressionBracket",
+				"superType": "operator",
+				"description": "Outer brackets of a DSC configuration expression."
+			},
+			{
+				"id": "dscExpressionPunctuation",
+				"superType": "operator",
+				"description": "Parentheses, index brackets, commas, and dots inside a DSC configuration expression."
+			}
+		],
+		"semanticTokenScopes": [
+			{
+				"language": "yaml",
+				"scopes": {
+					"dscExpressionBracket": [
+						"punctuation.definition.template-expression",
+						"punctuation.section.embedded",
+						"meta.brace.square"
+					],
+					"dscExpressionPunctuation": [
+						"punctuation.separator",
+						"punctuation.accessor",
+						"meta.brace.round"
+					]
+				}
+			},
+			{
+				"language": "json",
+				"scopes": {
+					"dscExpressionBracket": [
+						"punctuation.definition.template-expression",
+						"punctuation.section.embedded",
+						"meta.brace.square"
+					],
+					"dscExpressionPunctuation": [
+						"punctuation.separator",
+						"punctuation.accessor",
+						"meta.brace.round"
+					]
+				}
+			},
+			{
+				"language": "jsonc",
+				"scopes": {
+					"dscExpressionBracket": [
+						"punctuation.definition.template-expression",
+						"punctuation.section.embedded",
+						"meta.brace.square"
+					],
+					"dscExpressionPunctuation": [
+						"punctuation.separator",
+						"punctuation.accessor",
+						"meta.brace.round"
+					]
+				}
+			}
+		]
 	},
 	"main": "./out/extension.js",
 	"scripts": {

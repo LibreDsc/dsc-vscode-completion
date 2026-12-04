@@ -424,3 +424,220 @@ export function syntaxParameters(syntax: string): { label: string; range: Offset
     push(close);
     return result;
 }
+
+export type ExpressionHighlightKind =
+    | 'bracket'
+    | 'paren'
+    | 'comma'
+    | 'dot'
+    | 'namespace'
+    | 'function'
+    | 'property'
+    | 'string'
+    | 'number'
+    | 'boolean';
+
+export interface ExpressionHighlightToken extends OffsetRange {
+    kind: ExpressionHighlightKind;
+    /** Full function name for `function` tokens, or enclosing call name for direct `string` arguments. */
+    callName?: string;
+    /** 0-based argument index when the token is a direct argument of a call. */
+    argIndex?: number;
+    /** True for the outer `[` and `]` delimiters of the expression itself. */
+    outer?: boolean;
+}
+
+/**
+ * Tokenizes a DSC expression string for syntax highlighting. Unlike {@link parseExpression}, this
+ * tolerates incomplete or malformed input so highlighting remains intact while typing.
+ */
+export function tokenizeExpression(value: string): ExpressionHighlightToken[] {
+    if (!isExpression(value)) {
+        return [];
+    }
+
+    const tokens: ExpressionHighlightToken[] = [{ kind: 'bracket', outer: true, start: 0, end: 1 }];
+    const delimiters: ('(' | '[')[] = ['['];
+    const callStack: { name: string; argIndex: number }[] = [];
+    let afterValue = false;
+    let pendingCallName: string | undefined;
+    let pos = 1;
+
+    while (pos < value.length) {
+        const ch = value[pos];
+        if (/\s/.test(ch)) {
+            pos++;
+            continue;
+        }
+
+        if (ch === "'") {
+            const start = pos;
+            pos++;
+            while (pos < value.length) {
+                if (value[pos] === "'") {
+                    if (value[pos + 1] === "'") {
+                        pos += 2;
+                        continue;
+                    }
+                    pos++;
+                    break;
+                }
+                pos++;
+            }
+            const inCallArgs = delimiters[delimiters.length - 1] === '(' && callStack.length > 0;
+            const frame = inCallArgs ? callStack[callStack.length - 1] : undefined;
+            tokens.push({
+                kind: 'string',
+                start,
+                end: pos,
+                callName: frame?.name,
+                argIndex: frame?.argIndex,
+            });
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '(') {
+            tokens.push({ kind: 'paren', start: pos, end: pos + 1 });
+            delimiters.push('(');
+            callStack.push({ name: pendingCallName ?? '', argIndex: 0 });
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ')') {
+            tokens.push({ kind: 'paren', start: pos, end: pos + 1 });
+            const openParen = delimiters.lastIndexOf('(');
+            if (openParen >= 0) {
+                delimiters.splice(openParen, delimiters.length - openParen);
+                if (callStack.length > 0) {
+                    callStack.pop();
+                }
+            }
+            pos++;
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '[') {
+            tokens.push({ kind: 'bracket', outer: false, start: pos, end: pos + 1 });
+            delimiters.push('[');
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ']') {
+            const openBracket = delimiters.lastIndexOf('[');
+            if (openBracket === 0) {
+                tokens.push({ kind: 'bracket', outer: true, start: pos, end: pos + 1 });
+                break;
+            }
+            if (openBracket > 0) {
+                delimiters.splice(openBracket, delimiters.length - openBracket);
+            }
+            tokens.push({ kind: 'bracket', outer: false, start: pos, end: pos + 1 });
+            pos++;
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ',') {
+            tokens.push({ kind: 'comma', start: pos, end: pos + 1 });
+            if (delimiters[delimiters.length - 1] === '(' && callStack.length > 0) {
+                callStack[callStack.length - 1].argIndex++;
+            }
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '.' && afterValue) {
+            tokens.push({ kind: 'dot', start: pos, end: pos + 1 });
+            pos++;
+            const propStart = pos;
+            while (pos < value.length && /[a-zA-Z0-9_-]/.test(value[pos])) {
+                pos++;
+            }
+            if (pos > propStart) {
+                tokens.push({ kind: 'property', start: propStart, end: pos });
+                afterValue = true;
+            }
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (!afterValue && ((ch >= '0' && ch <= '9') || (ch === '-' && /[0-9]/.test(value[pos + 1] ?? '')))) {
+            const start = pos;
+            if (ch === '-') {
+                pos++;
+            }
+            while (pos < value.length && /[0-9]/.test(value[pos])) {
+                pos++;
+            }
+            tokens.push({ kind: 'number', start, end: pos });
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (!afterValue && IDENT_START.test(ch)) {
+            const start = pos;
+            while (pos < value.length && IDENT_PART.test(value[pos])) {
+                pos++;
+            }
+            if (value[pos] === '.' && /[a-zA-Z0-9]/.test(value[pos + 1] ?? '')) {
+                const dot = pos;
+                let memberEnd = dot + 1;
+                while (memberEnd < value.length && /[a-zA-Z0-9]/.test(value[memberEnd])) {
+                    memberEnd++;
+                }
+                let lookahead = memberEnd;
+                while (lookahead < value.length && /\s/.test(value[lookahead])) {
+                    lookahead++;
+                }
+                if (value[lookahead] === '(') {
+                    const fullName = value.slice(start, memberEnd);
+                    tokens.push({ kind: 'namespace', start, end: dot });
+                    tokens.push({ kind: 'dot', start: dot, end: dot + 1 });
+                    tokens.push({ kind: 'function', start: dot + 1, end: memberEnd, callName: fullName });
+                    pos = memberEnd;
+                    pendingCallName = fullName;
+                    afterValue = false;
+                    continue;
+                }
+            }
+
+            const ident = value.slice(start, pos);
+            if (ident === 'true' || ident === 'false') {
+                let lookahead = pos;
+                while (lookahead < value.length && /\s/.test(value[lookahead])) {
+                    lookahead++;
+                }
+                if (value[lookahead] !== '(') {
+                    tokens.push({ kind: 'boolean', start, end: pos });
+                    afterValue = true;
+                    pendingCallName = undefined;
+                    continue;
+                }
+            }
+
+            tokens.push({ kind: 'function', start, end: pos, callName: ident });
+            pendingCallName = ident;
+            afterValue = false;
+            continue;
+        }
+
+        pos++;
+        pendingCallName = undefined;
+    }
+
+    return tokens;
+}

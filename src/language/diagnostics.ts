@@ -528,7 +528,7 @@ function checkUnquotedExpression(ctx: Context, node: YAMLSeq): void {
 }
 
 /** Top-level sections whose strings dsc evaluates as expressions. */
-const EXPRESSION_SECTIONS = new Set(['resources', 'variables', 'outputs', 'parameters', 'functions']);
+export const EXPRESSION_SECTIONS = new Set(['resources', 'variables', 'outputs', 'parameters', 'functions']);
 
 function checkExpressions(ctx: Context): void {
     const functions = allFunctions(ctx.model, ctx.knowledge);

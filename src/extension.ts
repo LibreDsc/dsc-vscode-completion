@@ -14,6 +14,7 @@ import { Logger } from './logger';
 import { DscCodeLensProvider } from './providers/codeLens';
 import { DscDiagnostics } from './providers/diagnostics';
 import { DscCompletionProvider, DscHoverProvider, DscSignatureHelpProvider } from './providers/languageProviders';
+import { DscSemanticTokensProvider } from './providers/semanticTokens';
 import { DscStatusBar } from './ui/statusBar';
 
 const MANIFEST_PATTERN = '*.dsc.{resource,adaptedResource,manifests}.{json,yaml,yml}';
@@ -104,6 +105,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const watcher = new ManifestWatcher(log, registry);
     const diagnostics = new DscDiagnostics(log, registry, ensureStarted);
     const codeLens = new DscCodeLensProvider(registry);
+    const semanticTokens = new DscSemanticTokensProvider(log, registry, ensureStarted);
     const results = new ResultDocuments();
     const runner = new ConfigRunner(log, registry, cli, locator, results);
 
@@ -112,6 +114,7 @@ export function activate(context: vscode.ExtensionContext): void {
         watcher,
         diagnostics,
         codeLens,
+        semanticTokens,
         new DscStatusBar(registry),
         registry.onDidChange(() => watcher.update()),
         vscode.workspace.registerTextDocumentContentProvider(ResultDocuments.scheme, results),
@@ -130,6 +133,11 @@ export function activate(context: vscode.ExtensionContext): void {
             providedCodeActionKinds: DscDiagnostics.providedCodeActionKinds,
         }),
         vscode.languages.registerCodeLensProvider(DOCUMENT_SELECTOR, codeLens),
+        vscode.languages.registerDocumentSemanticTokensProvider(
+            DOCUMENT_SELECTOR,
+            semanticTokens,
+            DscSemanticTokensProvider.legend,
+        ),
         vscode.workspace.onDidOpenTextDocument(document => {
             if (isDscDocument(document)) {
                 ensureStarted();

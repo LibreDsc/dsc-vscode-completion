@@ -3,7 +3,7 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
-import { analyzeExpressionPrefix, isExpression, parseExpression, syntaxParameters, tokenAt } from '../src/language/expressions';
+import { analyzeExpressionPrefix, isExpression, parseExpression, syntaxParameters, tokenAt, tokenizeExpression } from '../src/language/expressions';
 
 describe('Expressions', () => {
     describe('isExpression', () => {
@@ -151,6 +151,87 @@ describe('Expressions', () => {
             );
             assert.deepStrictEqual(syntaxParameters('utcNow( [format] )').map(parameter => parameter.label), ['[format]']);
             assert.deepStrictEqual(syntaxParameters('true()'), []);
+        });
+    });
+
+    describe('tokenizeExpression', () => {
+        const tokens = (expr: string) => tokenizeExpression(expr).map(t => ({
+            kind: t.kind,
+            text: expr.slice(t.start, t.end),
+            callName: t.callName,
+            argIndex: t.argIndex,
+            outer: t.outer,
+        }));
+
+        it('returns nothing for non-expressions', () => {
+            assert.deepStrictEqual(tokenizeExpression('[[escaped]'), []);
+            assert.deepStrictEqual(tokenizeExpression('plain'), []);
+        });
+
+        it('tokenizes calls, accessors, indexers, numbers and booleans', () => {
+            const expr = "[reference(resourceId('A/B', 'c')).items[0]['k'].flag]";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text]), [
+                ['bracket', '['],
+                ['function', 'reference'],
+                ['paren', '('],
+                ['function', 'resourceId'],
+                ['paren', '('],
+                ['string', "'A/B'"],
+                ['comma', ','],
+                ['string', "'c'"],
+                ['paren', ')'],
+                ['paren', ')'],
+                ['dot', '.'],
+                ['property', 'items'],
+                ['bracket', '['],
+                ['number', '0'],
+                ['bracket', ']'],
+                ['bracket', '['],
+                ['string', "'k'"],
+                ['bracket', ']'],
+                ['dot', '.'],
+                ['property', 'flag'],
+                ['bracket', ']'],
+            ]);
+        });
+
+        it('splits user-defined function namespaces and ignores trailing text after closing bracket', () => {
+            const expr = "[Contoso.greet('you', true, -2)] trailing";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text]), [
+                ['bracket', '['],
+                ['namespace', 'Contoso'],
+                ['dot', '.'],
+                ['function', 'greet'],
+                ['paren', '('],
+                ['string', "'you'"],
+                ['comma', ','],
+                ['boolean', 'true'],
+                ['comma', ','],
+                ['number', '-2'],
+                ['paren', ')'],
+                ['bracket', ']'],
+            ]);
+        });
+
+        it('only attaches callName to direct call string arguments, not indexers', () => {
+            const expr = "[parameters(variables('a')['b'])]";
+            const stringTokens = tokens(expr).filter(t => t.kind === 'string');
+            assert.deepStrictEqual(stringTokens, [
+                { kind: 'string', text: "'a'", callName: 'variables', argIndex: 0, outer: undefined },
+                { kind: 'string', text: "'b'", callName: undefined, argIndex: undefined, outer: undefined },
+            ]);
+        });
+
+        it('tokenizes incomplete expressions while typing', () => {
+            const expr = "[concat(parameters('pre";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text, t.callName, t.argIndex]), [
+                ['bracket', '[', undefined, undefined],
+                ['function', 'concat', 'concat', undefined],
+                ['paren', '(', undefined, undefined],
+                ['function', 'parameters', 'parameters', undefined],
+                ['paren', '(', undefined, undefined],
+                ['string', "'pre", 'parameters', 0],
+            ]);
         });
     });
 });
