@@ -280,4 +280,19 @@ resources:
             ['pre', 'parameter'],
         ]);
     });
+
+    it('resets unrecognized characters inside expressions out of string color', () => {
+        const text = `${HEAD}"[add(1 + 2)]"`;
+        const rendered = collect(text);
+        assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['add', 'function'],
+            ['(', 'dscExpressionPunctuation'],
+            ['1', 'number'],
+            ['+', 'dscExpressionPunctuation'],
+            ['2', 'number'],
+            [')', 'dscExpressionPunctuation'],
+            [']', 'dscExpressionBracket'],
+        ]);
+    });
 });

@@ -135,6 +135,7 @@ export function getSemanticTokens(parsed: ParsedDocument, knowledge: DscKnowledg
                 case 'paren':
                 case 'comma':
                 case 'dot':
+                case 'other':
                     pushValueSpan(token.start, token.end, 'dscExpressionPunctuation');
                     break;
                 case 'namespace':

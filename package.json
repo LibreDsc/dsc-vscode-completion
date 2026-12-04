@@ -201,7 +201,49 @@
 					"dscExpressionPunctuation": [
 						"punctuation.separator",
 						"punctuation.accessor",
-						"meta.brace.round"
+						"meta.brace.round",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"namespace": [
+						"entity.name.namespace",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"type": [
+						"entity.name.type",
+						"support.type",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"function": [
+						"entity.name.function",
+						"support.function",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"parameter": [
+						"variable.parameter",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"variable": [
+						"variable.other.readwrite",
+						"entity.name.variable",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"property": [
+						"variable.other.property",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
 					]
 				}
 			},
@@ -216,7 +258,49 @@
 					"dscExpressionPunctuation": [
 						"punctuation.separator",
 						"punctuation.accessor",
-						"meta.brace.round"
+						"meta.brace.round",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"namespace": [
+						"entity.name.namespace",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"type": [
+						"entity.name.type",
+						"support.type",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"function": [
+						"entity.name.function",
+						"support.function",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"parameter": [
+						"variable.parameter",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"variable": [
+						"variable.other.readwrite",
+						"entity.name.variable",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"property": [
+						"variable.other.property",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
 					]
 				}
 			},
@@ -231,7 +315,49 @@
 					"dscExpressionPunctuation": [
 						"punctuation.separator",
 						"punctuation.accessor",
-						"meta.brace.round"
+						"meta.brace.round",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"namespace": [
+						"entity.name.namespace",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"type": [
+						"entity.name.type",
+						"support.type",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"function": [
+						"entity.name.function",
+						"support.function",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"parameter": [
+						"variable.parameter",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"variable": [
+						"variable.other.readwrite",
+						"entity.name.variable",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
+					],
+					"property": [
+						"variable.other.property",
+						"meta.embedded",
+						"meta.template.expression",
+						"meta.embedded.expression"
 					]
 				}
 			}

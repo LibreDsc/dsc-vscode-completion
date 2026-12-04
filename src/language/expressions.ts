@@ -435,7 +435,8 @@ export type ExpressionHighlightKind =
     | 'property'
     | 'string'
     | 'number'
-    | 'boolean';
+    | 'boolean'
+    | 'other';
 
 export interface ExpressionHighlightToken extends OffsetRange {
     kind: ExpressionHighlightKind;
@@ -635,7 +636,13 @@ export function tokenizeExpression(value: string): ExpressionHighlightToken[] {
             continue;
         }
 
+        const start = pos;
         pos++;
+        while (pos < value.length && !/[\s'"()[\],._a-zA-Z0-9-]/.test(value[pos])) {
+            pos++;
+        }
+        tokens.push({ kind: 'other', start, end: pos });
+        afterValue = false;
         pendingCallName = undefined;
     }
 
