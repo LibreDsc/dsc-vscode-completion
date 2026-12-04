@@ -19,23 +19,13 @@ jobs:
           node-version: "20"
           cache: "npm"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm run test:unit
-
-      - name: Build
-        run: npx vsce package
+      - name: Build, test and package
+        shell: pwsh
+        run: ./build.ps1 -Package
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: dsc-vscode-completion-${{ github.sha }}
-          path: ./*.vsix
+          path: bin/*.vsix
+          if-no-files-found: error
