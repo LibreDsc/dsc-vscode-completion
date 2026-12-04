@@ -8,7 +8,7 @@ import {
     StatLike,
     findDscInPath,
     isExecutableAvailable,
-    isWindowsAppsAliasDir,
+    resolveExecutableKind,
 } from '../src/dscLocatorUtils';
 
 function makeStat(kind: 'file' | 'symlink' | 'directory'): StatLike {
@@ -26,112 +26,160 @@ function makeError(code: string): NodeJS.ErrnoException {
 }
 
 describe('DSC Locator Utilities', () => {
-    describe('isWindowsAppsAliasDir', () => {
-        it('matches standard WindowsApps path', () => {
-            assert.strictEqual(
-                isWindowsAppsAliasDir('C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps'),
-                true
-            );
-        });
-
-        it('matches case-insensitively and with trailing backslash', () => {
-            assert.strictEqual(
-                isWindowsAppsAliasDir('c:\\users\\alice\\appdata\\local\\microsoft\\windowsapps\\'),
-                true
-            );
-        });
-
-        it('does not match MSIX package install folder or regular directories', () => {
-            assert.strictEqual(
-                isWindowsAppsAliasDir('C:\\Program Files\\WindowsApps\\Microsoft.DesiredStateConfiguration_3.2.3.0_x64__8wekyb3d8bbwe'),
-                false
-            );
-            assert.strictEqual(isWindowsAppsAliasDir('C:\\tools\\dsc'), false);
-        });
-    });
-
-    describe('isExecutableAvailable', () => {
-        it('returns true for a regular file on win32', () => {
+    describe('resolveExecutableKind / isExecutableAvailable', () => {
+        it('returns file for a regular file on win32', () => {
             const fsMock: FileSystemLike = {
                 statSync: () => makeStat('file'),
                 lstatSync: () => makeStat('file'),
+                readlinkSync: () => '',
                 accessSync: () => undefined,
             };
+            assert.strictEqual(resolveExecutableKind('C:\\dsc\\dsc.exe', 'win32', fsMock), 'file');
             assert.strictEqual(isExecutableAvailable('C:\\dsc\\dsc.exe', 'win32', fsMock), true);
         });
 
-        it('returns false for a directory named dsc.exe', () => {
+        it('returns undefined for a directory named dsc.exe', () => {
             const fsMock: FileSystemLike = {
                 statSync: () => makeStat('directory'),
                 lstatSync: () => makeStat('directory'),
+                readlinkSync: () => '',
                 accessSync: () => undefined,
             };
+            assert.strictEqual(resolveExecutableKind('C:\\dsc\\dsc.exe', 'win32', fsMock), undefined);
             assert.strictEqual(isExecutableAvailable('C:\\dsc\\dsc.exe', 'win32', fsMock), false);
         });
 
-        it('returns false on linux when file is not executable', () => {
+        it('returns undefined on linux when file is not executable', () => {
             const fsMock: FileSystemLike = {
                 statSync: () => makeStat('file'),
                 lstatSync: () => makeStat('file'),
+                readlinkSync: () => '',
                 accessSync: () => {
                     throw makeError('EACCES');
                 },
             };
-            assert.strictEqual(isExecutableAvailable('/usr/local/bin/dsc', 'linux', fsMock), false);
+            assert.strictEqual(resolveExecutableKind('/usr/local/bin/dsc', 'linux', fsMock), undefined);
         });
 
-        it('returns true on win32 for MSIX App Execution Alias (statSync EACCES + lstatSync symlink + accessSync ok)', () => {
+        it('returns alias on win32 for MSIX App Execution Alias whose readlink target is a file', () => {
+            const aliasPath = 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe';
+            const targetPath = 'C:\\Program Files\\WindowsApps\\Microsoft.DesiredStateConfiguration_3.2.3.0_x64__8wekyb3d8bbwe\\dsc.exe';
+            const fsMock: FileSystemLike = {
+                statSync: (p) => {
+                    if (p === targetPath) {
+                        return makeStat('file');
+                    }
+                    throw makeError('EACCES');
+                },
+                lstatSync: () => makeStat('symlink'),
+                readlinkSync: (p) => {
+                    if (p === aliasPath) {
+                        return targetPath;
+                    }
+                    throw makeError('EINVAL');
+                },
+                accessSync: () => undefined,
+            };
+            assert.strictEqual(resolveExecutableKind(aliasPath, 'win32', fsMock), 'alias');
+            assert.strictEqual(isExecutableAvailable(aliasPath, 'win32', fsMock), true);
+        });
+
+        it('returns alias on win32 when statSync throws ENOTSUP or EINVAL and target is a file', () => {
+            const aliasPath = 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe';
+            const targetPath = 'C:\\Program Files\\WindowsApps\\Microsoft.DesiredStateConfiguration_3.2.3.0_x64__8wekyb3d8bbwe\\dsc.exe';
+            for (const code of ['ENOTSUP', 'EINVAL']) {
+                const fsMock: FileSystemLike = {
+                    statSync: (p) => {
+                        if (p === targetPath) {
+                            return makeStat('file');
+                        }
+                        throw makeError(code);
+                    },
+                    lstatSync: () => makeStat('symlink'),
+                    readlinkSync: () => targetPath,
+                    accessSync: () => undefined,
+                };
+                assert.strictEqual(resolveExecutableKind(aliasPath, 'win32', fsMock), 'alias');
+            }
+        });
+
+        it('returns undefined on win32 for a dead symlink whose readlink target does not exist', () => {
+            const deadLink = 'C:\\dead\\dsc.exe';
+            const missingTarget = 'C:\\dead\\missing.exe';
+            const fsMock: FileSystemLike = {
+                statSync: (p) => {
+                    if (p === deadLink) {
+                        throw makeError('EACCES');
+                    }
+                    throw makeError('ENOENT');
+                },
+                lstatSync: () => makeStat('symlink'),
+                readlinkSync: () => missingTarget,
+                accessSync: () => undefined,
+            };
+            assert.strictEqual(resolveExecutableKind(deadLink, 'win32', fsMock), undefined);
+        });
+
+        it('returns undefined on win32 when readlink target is a directory', () => {
+            const linkPath = 'C:\\links\\dsc.exe';
+            const targetDir = 'C:\\some\\dir';
+            const fsMock: FileSystemLike = {
+                statSync: (p) => {
+                    if (p === targetDir) {
+                        return makeStat('directory');
+                    }
+                    throw makeError('EACCES');
+                },
+                lstatSync: () => makeStat('symlink'),
+                readlinkSync: () => targetDir,
+                accessSync: () => undefined,
+            };
+            assert.strictEqual(resolveExecutableKind(linkPath, 'win32', fsMock), undefined);
+        });
+
+        it('returns undefined on win32 when readlinkSync fails', () => {
             const fsMock: FileSystemLike = {
                 statSync: () => {
                     throw makeError('EACCES');
                 },
                 lstatSync: () => makeStat('symlink'),
+                readlinkSync: () => {
+                    throw makeError('EINVAL');
+                },
                 accessSync: () => undefined,
             };
-            assert.strictEqual(
-                isExecutableAvailable('C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe', 'win32', fsMock),
-                true
-            );
+            assert.strictEqual(resolveExecutableKind('C:\\broken\\dsc.exe', 'win32', fsMock), undefined);
         });
 
-        it('returns true on win32 when statSync throws ENOTSUP or EINVAL for an AppExecLink', () => {
-            for (const code of ['ENOTSUP', 'EINVAL']) {
-                const fsMock: FileSystemLike = {
-                    statSync: () => {
-                        throw makeError(code);
-                    },
-                    lstatSync: () => makeStat('symlink'),
-                    accessSync: () => undefined,
-                };
-                assert.strictEqual(
-                    isExecutableAvailable('C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe', 'win32', fsMock),
-                    true
-                );
-            }
-        });
-
-        it('returns false on win32 when statSync throws EACCES on a non-symlink file', () => {
+        it('returns undefined on win32 when statSync throws EACCES on a non-symlink file', () => {
             const fsMock: FileSystemLike = {
                 statSync: () => {
                     throw makeError('EACCES');
                 },
                 lstatSync: () => makeStat('file'),
+                readlinkSync: () => '',
                 accessSync: () => undefined,
             };
-            assert.strictEqual(isExecutableAvailable('C:\\locked\\dsc.exe', 'win32', fsMock), false);
+            assert.strictEqual(resolveExecutableKind('C:\\locked\\dsc.exe', 'win32', fsMock), undefined);
         });
 
-        it('returns false on win32 when accessSync fails on a broken symlink', () => {
+        it('returns undefined on win32 when accessSync fails on an alias', () => {
+            const aliasPath = 'C:\\broken\\dsc.exe';
+            const targetPath = 'C:\\target\\dsc.exe';
             const fsMock: FileSystemLike = {
-                statSync: () => {
+                statSync: (p) => {
+                    if (p === targetPath) {
+                        return makeStat('file');
+                    }
                     throw makeError('EACCES');
                 },
                 lstatSync: () => makeStat('symlink'),
+                readlinkSync: () => targetPath,
                 accessSync: () => {
                     throw makeError('ENOENT');
                 },
             };
-            assert.strictEqual(isExecutableAvailable('C:\\broken\\dsc.exe', 'win32', fsMock), false);
+            assert.strictEqual(resolveExecutableKind(aliasPath, 'win32', fsMock), undefined);
         });
 
         it('rejects real directories and accepts real files', () => {
@@ -165,6 +213,9 @@ describe('DSC Locator Utilities', () => {
                 lstatSync: () => {
                     throw makeError('ENOENT');
                 },
+                readlinkSync: () => {
+                    throw makeError('EINVAL');
+                },
                 accessSync: () => undefined,
             };
 
@@ -175,10 +226,14 @@ describe('DSC Locator Utilities', () => {
             });
         });
 
-        it('finds MSIX dsc.exe in WindowsApps and omits dscRoot', () => {
-            const aliasPath = 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe';
+        it('omits dscRoot whenever alias branch is taken regardless of directory name', () => {
+            const aliasPath = 'C:\\CustomAliasDir\\dsc.exe';
+            const targetPath = 'C:\\Program Files\\WindowsApps\\Microsoft.DesiredStateConfiguration_3.2.3.0_x64__8wekyb3d8bbwe\\dsc.exe';
             const fsMock: FileSystemLike = {
                 statSync: (p) => {
+                    if (p === targetPath) {
+                        return makeStat('file');
+                    }
                     if (p === aliasPath) {
                         throw makeError('EACCES');
                     }
@@ -190,6 +245,12 @@ describe('DSC Locator Utilities', () => {
                     }
                     throw makeError('ENOENT');
                 },
+                readlinkSync: (p) => {
+                    if (p === aliasPath) {
+                        return targetPath;
+                    }
+                    throw makeError('EINVAL');
+                },
                 accessSync: (p) => {
                     if (p !== aliasPath) {
                         throw makeError('ENOENT');
@@ -197,23 +258,75 @@ describe('DSC Locator Utilities', () => {
                 },
             };
 
-            const result = findDscInPath(
-                '; "C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps" ;C:\\other;',
-                'win32',
-                fsMock
-            );
+            const result = findDscInPath('; "C:\\CustomAliasDir" ;C:\\other;', 'win32', fsMock);
             assert.deepStrictEqual(result, {
                 dscPath: aliasPath,
                 dscRoot: undefined,
             });
         });
 
+        it('keeps dscRoot when a regular file is placed in WindowsApps', () => {
+            const regularInWindowsApps = 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe';
+            const fsMock: FileSystemLike = {
+                statSync: (p) => {
+                    if (p === regularInWindowsApps) {
+                        return makeStat('file');
+                    }
+                    throw makeError('ENOENT');
+                },
+                lstatSync: () => makeStat('file'),
+                readlinkSync: () => '',
+                accessSync: () => undefined,
+            };
+
+            const result = findDscInPath(
+                'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps',
+                'win32',
+                fsMock
+            );
+            assert.deepStrictEqual(result, {
+                dscPath: regularInWindowsApps,
+                dscRoot: 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps',
+            });
+        });
+
+        it('skips a dead link earlier in PATH and finds a later working dsc.exe', () => {
+            const deadLink = 'C:\\dead\\dsc.exe';
+            const workingExe = 'C:\\working\\dsc.exe';
+            const fsMock: FileSystemLike = {
+                statSync: (p) => {
+                    if (p === workingExe) {
+                        return makeStat('file');
+                    }
+                    if (p === deadLink) {
+                        throw makeError('EACCES');
+                    }
+                    throw makeError('ENOENT');
+                },
+                lstatSync: (p) => {
+                    if (p === deadLink) {
+                        return makeStat('symlink');
+                    }
+                    return makeStat('file');
+                },
+                readlinkSync: () => 'C:\\dead\\nonexistent.exe',
+                accessSync: () => undefined,
+            };
+
+            const result = findDscInPath('C:\\dead;C:\\working', 'win32', fsMock);
+            assert.deepStrictEqual(result, {
+                dscPath: workingExe,
+                dscRoot: 'C:\\working',
+            });
+        });
+
         it('respects PATH precedence and stops at first match', () => {
             const firstPath = 'C:\\first\\dsc.exe';
             const secondPath = 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\dsc.exe';
+            const targetPath = 'C:\\Program Files\\WindowsApps\\Microsoft.DesiredStateConfiguration_3.2.3.0_x64__8wekyb3d8bbwe\\dsc.exe';
             const fsMock: FileSystemLike = {
                 statSync: (p) => {
-                    if (p === firstPath) {
+                    if (p === firstPath || p === targetPath) {
                         return makeStat('file');
                     }
                     if (p === secondPath) {
@@ -227,6 +340,7 @@ describe('DSC Locator Utilities', () => {
                     }
                     return makeStat('file');
                 },
+                readlinkSync: () => targetPath,
                 accessSync: () => undefined,
             };
 
@@ -241,22 +355,25 @@ describe('DSC Locator Utilities', () => {
             });
         });
 
-        it('finds dsc on POSIX PATH', () => {
+        it('finds dsc on POSIX PATH without trimming directory spaces', () => {
+            const spacedDir = '/opt/my dsc ';
+            const expectedPath = '/opt/my dsc /dsc';
             const fsMock: FileSystemLike = {
                 statSync: (p) => {
-                    if (p === '/usr/local/bin/dsc') {
+                    if (p === expectedPath) {
                         return makeStat('file');
                     }
                     throw makeError('ENOENT');
                 },
                 lstatSync: () => makeStat('file'),
+                readlinkSync: () => '',
                 accessSync: () => undefined,
             };
 
-            const result = findDscInPath('/usr/bin:/usr/local/bin', 'linux', fsMock);
+            const result = findDscInPath(`/usr/bin:${spacedDir}`, 'linux', fsMock);
             assert.deepStrictEqual(result, {
-                dscPath: '/usr/local/bin/dsc',
-                dscRoot: '/usr/local/bin',
+                dscPath: expectedPath,
+                dscRoot: spacedDir,
             });
         });
 
@@ -266,6 +383,9 @@ describe('DSC Locator Utilities', () => {
                     throw makeError('ENOENT');
                 },
                 lstatSync: () => {
+                    throw makeError('ENOENT');
+                },
+                readlinkSync: () => {
                     throw makeError('ENOENT');
                 },
                 accessSync: () => {
