@@ -186,11 +186,11 @@ try {
     $null = New-Item $OutputPath -ItemType Directory -Force
 
     # Packaging runs the vscode:prepublish script, which creates the minified bundle.
-    Invoke-Step 'Package' { npx --yes '@vscode/vsce' package --out $vsix }
+    Invoke-Step 'Package' { npx --yes '@vscode/vsce@4' package --out $vsix }
 
     if ($Publish) {
         Invoke-Step 'Publish to VS Code Marketplace' {
-            npx --yes '@vscode/vsce' publish --packagePath $vsix
+            npx --yes '@vscode/vsce@4' publish --packagePath $vsix
         }
     }
 
