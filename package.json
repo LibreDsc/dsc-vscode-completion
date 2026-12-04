@@ -1,7 +1,8 @@
 {
 	"name": "dsc-vscode-completion-provider",
 	"displayName": "Desired State Configuration Completion",
-	"version": "2026.1.0",
+	"description": "IntelliSense, validation and run commands for Microsoft Desired State Configuration (DSC) configuration documents.",
+	"version": "2026.2.0",
 	"publisher": "LibreDsc",
 	"license": "MIT",
 	"icon": "icon.png",
@@ -17,10 +18,14 @@
 	],
 	"activationEvents": [
 		"onLanguage:yaml",
+		"onLanguage:json",
+		"onLanguage:jsonc",
 		"workspaceContains:**/*.dsc.yaml",
 		"workspaceContains:**/*.dsc.yml",
 		"workspaceContains:**/*.dsc.config.yaml",
-		"workspaceContains:**/*.dsc.config.yml"
+		"workspaceContains:**/*.dsc.config.yml",
+		"workspaceContains:**/*.dsc.json",
+		"workspaceContains:**/*.dsc.config.json"
 	],
 	"contributes": {
 		"languages": [
@@ -38,8 +43,135 @@
 			{
 				"command": "dsc.clearCache",
 				"title": "DSC: Clear Cache"
+			},
+			{
+				"command": "dsc.refresh",
+				"title": "DSC: Refresh Resources"
+			},
+			{
+				"command": "dsc.config.get",
+				"title": "DSC: Get Current State"
+			},
+			{
+				"command": "dsc.config.test",
+				"title": "DSC: Test Desired State"
+			},
+			{
+				"command": "dsc.config.whatIf",
+				"title": "DSC: Preview Changes (What-If)"
+			},
+			{
+				"command": "dsc.config.set",
+				"title": "DSC: Apply Configuration"
+			},
+			{
+				"command": "dsc.config.export",
+				"title": "DSC: Export Configuration"
+			},
+			{
+				"command": "dsc.instance.showState",
+				"title": "DSC: Get State of Resource Instance"
+			},
+			{
+				"command": "dsc.instance.insertState",
+				"title": "DSC: Insert Current State of Resource Instance"
+			},
+			{
+				"command": "dsc.showMenu",
+				"title": "DSC: Show Commands",
+				"icon": "$(gear)"
+			},
+			{
+				"command": "dsc.showLog",
+				"title": "DSC: Show Log"
+			},
+			{
+				"command": "dsc.openSettings",
+				"title": "DSC: Open Settings"
 			}
-		]
+		],
+		"menus": {
+			"commandPalette": [
+				{
+					"command": "dsc.config.get",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.config.test",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.config.whatIf",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.config.set",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.config.export",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.instance.showState",
+					"when": "false"
+				},
+				{
+					"command": "dsc.instance.insertState",
+					"when": "false"
+				}
+			],
+			"editor/title": [
+				{
+					"command": "dsc.showMenu",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/",
+					"group": "navigation"
+				}
+			]
+		},
+		"configuration": {
+			"title": "Microsoft DSC",
+			"properties": {
+				"dsc.path": {
+					"type": "string",
+					"default": "",
+					"scope": "machine-overridable",
+					"markdownDescription": "Path to the `dsc` executable, or to the folder that contains it. Leave empty to find `dsc` in `PATH`."
+				},
+				"dsc.discovery.adaptedResources": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Ask adapters (PowerShell, Windows PowerShell, WMI and others) for the resources they provide. This can take a while the first time. When turned off, adapted resources are not completed and unknown resource types are not reported."
+				},
+				"dsc.discovery.useMcp": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Use the MCP server built into `dsc` to read resource schemas in bulk. The extension falls back to `dsc resource schema` when the server is not available."
+				},
+				"dsc.validation.enabled": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Report problems in configuration documents: unknown resource types and properties, missing required properties, invalid values and invalid expressions."
+				},
+				"dsc.codeLens.enabled": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Show the run commands above configuration documents and resource instances."
+				},
+				"dsc.run.traceLevel": {
+					"type": "string",
+					"enum": [
+						"error",
+						"warn",
+						"info",
+						"debug",
+						"trace"
+					],
+					"default": "warn",
+					"markdownDescription": "Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel."
+				}
+			}
+		}
 	},
 	"main": "./out/extension.js",
 	"scripts": {
@@ -47,9 +179,10 @@
 		"esbuild-base": "esbuild ./src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node",
 		"compile": "npm run esbuild-base -- --sourcemap",
 		"lint": "eslint \"src/**/*.ts\"",
+		"typecheck": "tsc --noEmit -p .",
 		"watch": "npm run esbuild-base -- --sourcemap --watch",
 		"test": "node ./out/test/runTests.js",
-		"test:unit": "mocha --require ts-node/register test/**/*.test.ts"
+		"test:unit": "mocha --exit --require ts-node/register test/**/*.test.ts"
 	},
 	"devDependencies": {
 		"@types/mocha": "^10.0.0",

@@ -2,6 +2,45 @@
 
 All notable changes to the DSC Configuration Completion extension will be documented in this file.
 
+## [Unreleased]
+
+## [2026.2.0] - 2026-12-04
+
+### Added
+
+- **Nested property completion**: properties of nested objects and of objects inside arrays are completed from the resource schema, including `oneOf` and `anyOf` branches
+- **Document structure completion**: top-level sections, resource instance keys (`dependsOn`, `directives`, `condition`, `copy`, ...), parameter data types, a skeleton for an empty document and a snippet for a new resource instance
+- **`dependsOn` completion**: a `resourceId()` entry for every other instance in the document
+- **Expression support**: function completion and signature help inside `[...]`, with completion of the parameters, variables and resource instances the document defines. The function list comes from `dsc function list`, with a bundled list for versions that don't have the command
+- **Validation**: unknown resource types and properties, missing required properties, values outside an enum, type mismatches, duplicate instances, deprecated resources, undefined parameters and variables, `resourceId()` calls that match no instance, unknown functions, wrong argument counts and expression syntax errors. Quick fixes are offered where the correction is clear
+- **Hover** for properties, resource types, functions, parameters and variables
+- **Run commands**: `DSC: Get Current State`, `DSC: Test Desired State`, `DSC: Preview Changes (What-If)`, `DSC: Apply Configuration` and `DSC: Export Configuration`, with the result shown side by side. Also available as CodeLens links and from the status bar
+- **Insert current state**: replace the properties of a resource instance with its current state
+- **JSON documents**: `.dsc.json` and `.dsc.config.json` files get the same features
+- **Status bar item** with the dsc version, the number of resources and a command menu
+- **`DSC: Refresh Resources`** command
+- **Settings**: `dsc.path`, `dsc.discovery.adaptedResources`, `dsc.discovery.useMcp`, `dsc.validation.enabled`, `dsc.codeLens.enabled` and `dsc.run.traceLevel`
+
+### Changed
+
+- Resource discovery now starts from `dsc resource list`, so it sees exactly what dsc sees: `DSC_RESOURCE_PATH`, manifest lists (`*.dsc.manifests.*`), adapted resource manifests (`*.dsc.adaptedResource.json`) and manifest conditions are all honoured
+- Adapters are handled generically. `Microsoft.Adapter/PowerShell` and `Microsoft.Adapter/WindowsPowerShell` are used when present; the adapters they replace (`Microsoft.DSC/PowerShell` and `Microsoft.Windows/WindowsPowerShell`) are only asked when the new ones are missing
+- Schemas of adapted resources are fetched when you start working on an instance of one
+- Groups, importers and adapters are offered as resource types, with adapters sorted last
+- The configuration document schema of the installed dsc (`dsc schema --type configuration`) drives completion and validation of the document structure
+- The extension no longer starts dsc for YAML files that are not configuration documents
+- Value placeholders such as `<string>` only appear when suggestions are requested with Ctrl+Space
+- The cache file has a new format. The file from the previous version is replaced on first use
+- The source is split into modules; the language features in `src/language` are independent of the VS Code API and covered by unit tests, which now run in CI
+
+### Fixed
+
+- Resources were never rediscovered once the cache existed: activation and the manifest watcher both returned the cached list. The cache is now used for a fast start and refreshed in the background, and manifest changes trigger a real refresh
+- Resource properties called `name` were hidden from completion
+- Completing a value directly behind the colon (`type:`) produced invalid YAML
+- A property named `type` inside `properties` was mistaken for the resource type of the instance
+- Large `dsc resource list` output could exceed the process buffer and fail discovery
+
 ## [2026.1.0] - 2026-01-30
 
 ### Initial Release

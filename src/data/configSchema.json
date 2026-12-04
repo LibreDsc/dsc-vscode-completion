@@ -1,0 +1,232 @@
+{
+  "$comment": "Fallback schema for Microsoft DSC configuration documents. The extension prefers the schema reported by the installed dsc (`dsc schema --type configuration`) and uses this one when that is unavailable.",
+  "title": "Microsoft DSC configuration document",
+  "type": "object",
+  "required": ["$schema", "resources"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The URI of the configuration document schema this document adheres to. DSC uses it to validate the document before any operation.",
+      "examples": [
+        "https://aka.ms/dsc/schemas/v3/bundled/config/document.json",
+        "https://aka.ms/dsc/schemas/v3/bundled/config/document.vscode.json",
+        "https://aka.ms/dsc/schemas/v3/config/document.json"
+      ]
+    },
+    "contentVersion": {
+      "type": "string",
+      "description": "The semantic version of the configuration document itself. DSC doesn't use this value; it is for your own change tracking."
+    },
+    "directives": {
+      "type": "object",
+      "description": "Settings that change how DSC processes this configuration document.",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "The version requirement for DSC itself, for example '>=3.2.0'. DSC refuses to process the document when its own version doesn't satisfy the requirement."
+        },
+        "securityContext": {
+          "type": "string",
+          "description": "The security context DSC must run in to process this document.",
+          "enum": ["current", "elevated", "restricted"]
+        },
+        "resourceDiscovery": {
+          "type": "string",
+          "description": "Whether DSC discovers resources before the operation starts or while it runs.",
+          "enum": ["preDeployment", "duringDeployment"]
+        },
+        "reuseResources": {
+          "type": "boolean",
+          "description": "Allow DSC to keep resource processes alive and reuse them for this document and nested runs."
+        }
+      }
+    },
+    "functions": {
+      "type": "array",
+      "description": "User-defined functions that can be called in expressions as namespace.name().",
+      "items": {
+        "type": "object",
+        "required": ["namespace", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "The namespace of the user-defined functions."
+          },
+          "members": {
+            "type": "object",
+            "description": "The functions in this namespace, keyed by function name.",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["output"],
+              "additionalProperties": false,
+              "properties": {
+                "parameters": {
+                  "type": "array",
+                  "description": "The parameters the function accepts, in order.",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "type"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": { "type": "string", "description": "The parameter name." },
+                      "type": { "$ref": "#/$defs/dataType" }
+                    }
+                  }
+                },
+                "output": {
+                  "type": "object",
+                  "description": "The value the function returns.",
+                  "required": ["type", "value"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": { "$ref": "#/$defs/dataType" },
+                    "value": { "type": "string", "description": "The expression that produces the return value." }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Arbitrary key-value data about the configuration. DSC only validates the Microsoft.DSC property.",
+      "properties": {
+        "Microsoft.DSC": {
+          "type": "object",
+          "description": "Metadata that DSC itself reads and writes."
+        }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "description": "Values the configuration returns after an operation, keyed by output name.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "additionalProperties": false,
+        "properties": {
+          "condition": { "type": "string", "description": "An expression; the output is only returned when it evaluates to true." },
+          "type": { "$ref": "#/$defs/dataType" },
+          "value": { "description": "The value of the output, usually an expression." },
+          "copy": { "$ref": "#/$defs/copy" }
+        }
+      }
+    },
+    "parameters": {
+      "type": "object",
+      "description": "Runtime options for the configuration, keyed by parameter name. Reference them with the parameters() function.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "additionalProperties": false,
+        "properties": {
+          "type": { "$ref": "#/$defs/dataType" },
+          "defaultValue": { "description": "The value DSC uses when the parameter isn't supplied at runtime." },
+          "allowedValues": { "type": "array", "description": "The only values DSC accepts for this parameter." },
+          "minValue": { "type": "integer", "description": "The minimum value for an int parameter." },
+          "maxValue": { "type": "integer", "description": "The maximum value for an int parameter." },
+          "minLength": { "type": "integer", "description": "The minimum length for a string or array parameter." },
+          "maxLength": { "type": "integer", "description": "The maximum length for a string or array parameter." },
+          "description": { "type": "string", "description": "A short explanation of what the parameter is for." },
+          "metadata": { "type": "object", "description": "Arbitrary key-value data about the parameter." }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "description": "The resource instances that make up the configuration.",
+      "items": { "$ref": "#/$defs/resource" }
+    },
+    "variables": {
+      "type": "object",
+      "description": "Reusable values for the configuration, keyed by variable name. Reference them with the variables() function."
+    }
+  },
+  "$defs": {
+    "dataType": {
+      "type": "string",
+      "description": "The data type of the value.",
+      "enum": ["string", "secureString", "int", "bool", "object", "secureObject", "array"]
+    },
+    "copy": {
+      "type": "object",
+      "description": "Repeats the item. Use copyIndex() to get the current iteration.",
+      "required": ["name", "count"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "The name of the loop, used with copyIndex('<name>')." },
+        "count": { "type": ["integer", "string"], "description": "How many times to repeat the item. Accepts an integer or an expression." },
+        "mode": { "type": "string", "description": "Whether iterations run one after another or at the same time.", "enum": ["serial", "parallel"] },
+        "batchSize": { "type": ["integer", "string"], "description": "How many iterations run at once in serial mode." }
+      }
+    },
+    "resource": {
+      "type": "object",
+      "title": "Resource instance",
+      "required": ["type", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A short, human-readable name for the instance. The combination of type and name must be unique in the configuration."
+        },
+        "type": {
+          "type": "string",
+          "description": "The fully qualified type name of the DSC resource, like Microsoft.Windows/Registry."
+        },
+        "requireVersion": {
+          "type": "string",
+          "description": "The version requirement for the resource, for example '>=1.2.0'."
+        },
+        "condition": {
+          "type": "string",
+          "description": "An expression; DSC skips the instance when it evaluates to false."
+        },
+        "dependsOn": {
+          "type": "array",
+          "description": "The instances that DSC must process before this one. Each entry is a resourceId() expression.",
+          "items": { "type": "string" }
+        },
+        "directives": {
+          "type": "object",
+          "description": "Per-instance overrides for how DSC processes the resource.",
+          "additionalProperties": false,
+          "properties": {
+            "requireAdapter": {
+              "type": "string",
+              "description": "The fully qualified type name of the adapter DSC must use for this adapted resource. Without it DSC uses the first adapter that can invoke the resource."
+            },
+            "securityContext": {
+              "type": "string",
+              "description": "The security context DSC must run in to invoke this instance. Overrides the document-level directive.",
+              "enum": ["current", "elevated", "restricted"]
+            },
+            "reuseResource": {
+              "type": "boolean",
+              "description": "Allow DSC to keep the resource process alive and reuse it for this instance."
+            }
+          }
+        },
+        "copy": { "$ref": "#/$defs/copy" },
+        "properties": {
+          "type": "object",
+          "description": "The desired state of the instance. The valid properties depend on the resource type."
+        },
+        "resources": {
+          "type": "array",
+          "description": "Nested resource instances.",
+          "items": { "$ref": "#/$defs/resource" }
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Arbitrary key-value data about the instance."
+        }
+      }
+    }
+  }
+}

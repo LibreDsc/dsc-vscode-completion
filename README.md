@@ -1,16 +1,21 @@
 # Desired State Configuration Completion extension for Visual Studio Code
 
-A [Visual Studio Code](https://code.visualstudio.com/) extension that provides intelligent autocompletion for [Microsoft Desired State Configuration (DSC)](https://learn.microsoft.com/powershell/dsc/overview) configuration documents. Write DSC configurations faster with IntelliSense support for resource types, properties, and values in YAML files.
+A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [Microsoft Desired State Configuration (DSC)](https://learn.microsoft.com/powershell/dsc/overview) configuration documents. It completes resource types, properties, values and expressions from the resources installed on your machine, reports problems while you type, and runs the document with `dsc` from the editor.
 
 <img src="/.images/demo.gif" width="750" height="500"/>
 
 ## Features
 
 - **Resource type completion**: Auto-complete DSC resource types with snippets that include all properties or just required ones
-- **Property completion**: IntelliSense for resource properties with type information and descriptions
-- **Value completion**: Contextual suggestions for property values including enums, booleans, and type hints
-- **Schema validation**: Real-time property information fetched from DSC resource schemas
+- **Property completion**: IntelliSense for resource properties at any depth, including nested objects and arrays of objects, with type information and descriptions
+- **Value completion**: Contextual suggestions for property values including enums, booleans, defaults and type hints
+- **Document structure completion**: Top-level sections, resource instance keys such as `dependsOn` and `directives`, parameter types and `resourceId()` entries for `dependsOn`
+- **Expression support**: Function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines
+- **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear
+- **Hover**: Documentation for properties, resource types, functions, parameters and variables
+- **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
+- **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files
 
 ## About
 
@@ -22,34 +27,61 @@ This extension is an **experimental project** created to enhance the DSC authori
 
 Behind the scenes, the extension:
 
-1. **Discovers resources**: Connects to the DSC CLI via the Model Context Protocol (MCP) or command-line invocation to list available resources on your system
-2. **Caches schemas**: Fetches and caches JSON schemas for each resource to provide accurate property information
-3. **Persistent cache**: Stores discovered resources locally for fast activation (`%LocalAppData%\dsc\vscode-completion-cache.json`)
-4. **Adapter integration**: Queries DSC adapters to discover resources from PowerShell DSC, Windows PowerShell, and other providers
-5. **Real-time updates**: Monitors DSC installation directory for new or updated resource manifests
+1. **Discovers resources**: Runs `dsc resource list` to find the resources on your system, then asks each adapter for the resources it provides
+2. **Reads schemas**: Takes the JSON schema from the resource manifest when it is embedded, and asks `dsc` for the rest, through its MCP server (`dsc mcp`) when available and `dsc resource schema` otherwise
+3. **Asks dsc about itself**: Uses `dsc function list` and `dsc schema` for the expression functions and the configuration document schema of the installed version, with bundled fallbacks for older versions
+4. **Caches the result**: Stores what it found locally for fast activation (`%LocalAppData%\dsc\vscode-completion-cache.json` on Windows, `~/.dsc/vscode-completion-cache.json` on Linux and macOS)
+5. **Stays up to date**: Refreshes in the background when the first configuration document is opened, and again when a resource manifest is added, changed or removed. Adapters are slow to answer, so they are asked again once a day or when you run `DSC: Refresh Resources`
 
-The extension intelligently uses MCP when available for better performance, falling back to CLI commands when needed. Resource schemas are fetched on-demand and cached to minimize overhead.
+The extension does nothing until a configuration document is opened, so other YAML and JSON files are not affected.
 
 ## Command Palette
 
 Open the Command Palette (Command+Shift+P on macOS and Ctrl+Shift+P on Windows/Linux) and use:
 
-| Command            | Description                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DSC: Clear Cache` | Clear the persistent resource cache and rediscover all resources. Use this if resources aren't appearing or after installing new DSC resources. |
+| Command                         | Description                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DSC: Get Current State`        | Run `dsc config get` for the open document and show the current state of every resource instance.                                                |
+| `DSC: Test Desired State`       | Run `dsc config test` and compare the desired state with the actual state side by side.                                                          |
+| `DSC: Preview Changes (What-If)`| Run `dsc config set --what-if` and show what applying the document would change. Nothing is changed.                                             |
+| `DSC: Apply Configuration`      | Run `dsc config set` after you confirm. This changes the state of your computer.                                                                 |
+| `DSC: Export Configuration`     | Run `dsc config export` and open the exported configuration in a new editor.                                                                     |
+| `DSC: Refresh Resources`        | Rediscover resources, including adapter-provided ones. Use this after installing new DSC resources or PowerShell modules.                        |
+| `DSC: Clear Cache`              | Clear the persistent resource cache and rediscover all resources. Use this if resources aren't appearing as expected.                            |
+| `DSC: Show Commands`            | Show all of the above in one menu. The same menu opens from the DSC item in the status bar and the gear button in the editor title.              |
+| `DSC: Show Log`                 | Open the **Microsoft DSC** output channel.                                                                                                       |
+
+The run commands are also available as CodeLens links at the top of a configuration document. Each top-level resource instance has two more:
+
+- **Get state** reads the current state of that instance on its own.
+- **Insert current state** replaces the `properties` of the instance with its current state, which is a quick way to start from how the machine is configured today.
+
+An unsaved document is passed to `dsc` as it is on screen. If the document declares parameters and a parameters file sits next to it (`<name>.dsc.parameters.yaml` or `<name>.parameters.yaml`, also `.yml` and `.json`), that file is passed along.
+
+## Settings
+
+| Setting                          | Default | Description                                                                                                                                      |
+| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dsc.path`                       | *empty* | Path to the `dsc` executable, or to the folder that contains it. Leave empty to find `dsc` in `PATH`.                                            |
+| `dsc.discovery.adaptedResources` | `true`  | Ask adapters for the resources they provide. When turned off, adapted resources are not completed and unknown resource types are not reported.   |
+| `dsc.discovery.useMcp`           | `true`  | Use the MCP server built into `dsc` to read resource schemas in bulk.                                                                            |
+| `dsc.validation.enabled`         | `true`  | Report problems in configuration documents.                                                                                                      |
+| `dsc.codeLens.enabled`           | `true`  | Show the run commands above configuration documents and resource instances.                                                                      |
+| `dsc.run.traceLevel`             | `warn`  | Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel.                           |
 
 ## Requirements
 
-- [Microsoft DSC](https://github.com/PowerShell/DSC/tree/main) must be installed and available in your PATH
-- VS Code 1.80.0 or higher
+- [Microsoft DSC](https://github.com/PowerShell/DSC/tree/main) must be installed and available in your PATH, or pointed to with `dsc.path`
+- VS Code 1.108.0 or higher
 
 ## Getting Started
 
 1. Install `dsc` on your system
 2. Install this extension from the VS Code Marketplace
-3. Open or create a DSC configuration file (`.dsc.config.yaml` or `.dsc.config.yml`)
-4. Start typing `type:` to see available resources
-5. Use IntelliSense (Ctrl+Space) to explore properties and values
+3. Open or create a DSC configuration file (`.dsc.config.yaml` or `.dsc.yaml`)
+4. In an empty file, press Ctrl+Space and pick **DSC configuration document** for a starting point
+5. Start typing `type:` to see available resources
+6. Use IntelliSense (Ctrl+Space) to explore properties and values
 
 ## Troubleshooting
 
@@ -70,15 +102,30 @@ The log will show:
 - MCP connection status
 - Schema fetching operations
 - Cache operations
+- The trace output of `dsc` for the configurations you run
 - Any errors encountered during extension operations
 
 ### Common Issues
 
-- **No resources appearing**: Run the `DSC: Clear Cache` command from the Command Palette to force rediscovery
-- **Extension not activating**: Ensure you have a `.dsc.config.yaml` or `.dsc.config.yml` file open
-- **Missing resources**: Check that DSC is properly installed and available in your PATH by running `dsc --version` in a terminal
+- **No resources appearing**: Run the `DSC: Refresh Resources` command from the Command Palette. If that doesn't help, run `DSC: Clear Cache` to start from scratch
+- **A resource is reported as not found**: Resources provided by adapters are listed once a day. Run `DSC: Refresh Resources` after installing a PowerShell module with DSC resources
+- **Extension not doing anything**: Ensure the file name ends with `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` or `.dsc.config.json`
+- **DSC not found**: Check that DSC is properly installed and available in your PATH by running `dsc --version` in a terminal, or set `dsc.path`
+- **Problems reported twice**: If another extension validates the same file against the `$schema` of the document, you can turn this extension's validation off with `dsc.validation.enabled`
+
+## Development
+
+```sh
+npm install
+npm run compile      # bundle the extension into out/
+npm run lint
+npm run typecheck
+npm run test:unit    # unit tests, no VS Code needed
+```
+
+The language features live in `src/language` and have no dependency on the VS Code API, which is what makes them testable with plain mocha. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
 
 ## Questions, Issues, and Contributions
 
 - If you come across a problem with the extension, please [file an issue](https://github.com/LibreDsc/dsc-vscode-completion/issues)
-- Contributions are always welcome and all feedbick is appreciated and welcome!
+- Contributions are always welcome and all feedback is appreciated and welcome!

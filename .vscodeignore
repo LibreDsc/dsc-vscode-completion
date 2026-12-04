@@ -8,3 +8,7 @@ tsconfig.json
 .gitignore
 **/*.map
 node_modules/**
+DSC/**
+scripts/**
+bin/**
+build.ps1
