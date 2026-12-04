@@ -10,6 +10,11 @@
     into a .vsix in the output folder. With -Publish that .vsix is also
     published to the VS Code Marketplace.
 
+    With -Version the script prepares a release instead of building: it sets
+    the version in package.json and package-lock.json and moves the entries
+    under [Unreleased] in CHANGELOG.md to a section for that version.
+    With -ReleaseNotes it returns the CHANGELOG.md section of the current version.
+
 .PARAMETER Clean
     Removes the build output and reinstalls all dependencies before building.
 
@@ -26,6 +31,13 @@
 .PARAMETER OutputPath
     Folder that receives the .vsix file. Defaults to 'bin' in the repository root.
 
+.PARAMETER Version
+    Prepares a release with this version, for example 2026.2.0. Must be higher
+    than the current version. Nothing is built, committed or tagged.
+
+.PARAMETER ReleaseNotes
+    Returns the CHANGELOG.md section that belongs to the version in package.json.
+
 .EXAMPLE
     ./build.ps1
 
@@ -41,16 +53,39 @@
 
     Builds from a clean state and publishes the .vsix to the VS Code Marketplace.
 
+.EXAMPLE
+    ./build.ps1 -Version 2026.2.0
+
+    Bumps the version and turns the [Unreleased] changelog entries into the
+    2026.2.0 section, ready to be reviewed and committed.
+
 .OUTPUTS
     System.IO.FileInfo. The .vsix file, when -Package or -Publish is used.
+    System.String. The release notes, when -ReleaseNotes is used.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
+    [Parameter(ParameterSetName = 'Build')]
     [switch]$Clean,
+
+    [Parameter(ParameterSetName = 'Build')]
     [switch]$SkipTest,
+
+    [Parameter(ParameterSetName = 'Build')]
     [switch]$Package,
+
+    [Parameter(ParameterSetName = 'Build')]
     [switch]$Publish,
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'bin')
+
+    [Parameter(ParameterSetName = 'Build')]
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'bin'),
+
+    [Parameter(ParameterSetName = 'Version', Mandatory)]
+    [ValidatePattern('^\d+\.\d+\.\d+$', ErrorMessage = 'Use a version of the form major.minor.patch, for example 2026.2.0.')]
+    [string]$Version,
+
+    [Parameter(ParameterSetName = 'ReleaseNotes', Mandatory)]
+    [switch]$ReleaseNotes
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,12 +105,58 @@ function Invoke-Step {
     }
 }
 
+function Get-ChangelogSection {
+    param(
+        [Parameter(Mandatory)][string]$Content,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    # Returns the text below the '## [Name]' heading, or nothing when there is no such heading.
+    $pattern = "(?ms)^## \[$([regex]::Escape($Name))\][^\r\n]*\r?\n(?<body>.*?)(?=^## \[|\z)"
+    $match = [regex]::Match($Content, $pattern)
+    if ($match.Success) {
+        $match.Groups['body'].Value.Trim()
+    }
+}
+
 if ($Publish -and -not $env:VSCE_PAT) {
     throw 'Publishing requires a Marketplace token in the VSCE_PAT environment variable.'
 }
 
 Push-Location $PSScriptRoot
 try {
+    $manifest = Get-Content 'package.json' -Raw | ConvertFrom-Json
+
+    if ($ReleaseNotes) {
+        $notes = Get-ChangelogSection (Get-Content 'CHANGELOG.md' -Raw) $manifest.version
+        if (-not $notes) {
+            throw "CHANGELOG.md has no entries for version $($manifest.version). Run './build.ps1 -Version $($manifest.version)' before releasing."
+        }
+        return $notes
+    }
+
+    if ($Version) {
+        if ([version]$Version -le [version]$manifest.version) {
+            throw "Version $Version is not higher than the current version $($manifest.version)."
+        }
+
+        $changelog = Get-Content 'CHANGELOG.md' -Raw
+        if (-not (Get-ChangelogSection $changelog 'Unreleased')) {
+            throw 'CHANGELOG.md has nothing under [Unreleased] to release.'
+        }
+
+        Invoke-Step 'Set version' { npm version $Version --no-git-tag-version }
+        Invoke-Step 'Update changelog' {
+            $newline = $changelog.Contains("`r`n") ? "`r`n" : "`n"
+            $headings = "## [Unreleased]$newline$newline## [$Version] - $(Get-Date -Format 'yyyy-MM-dd')"
+            $updated = ([regex]'(?m)^## \[Unreleased\][^\r\n]*').Replace($changelog, $headings, 1)
+            Set-Content 'CHANGELOG.md' -Value $updated -NoNewline
+        }
+
+        Write-Host "Prepared release $Version. Review and commit the changes, then tag the merged commit with 'v$Version' to release."
+        return
+    }
+
     if ($Clean) {
         Invoke-Step 'Clean' {
             foreach ($path in (Join-Path $PSScriptRoot 'out'), $OutputPath) {
@@ -101,7 +182,6 @@ try {
         return
     }
 
-    $manifest = Get-Content 'package.json' -Raw | ConvertFrom-Json
     $vsix = Join-Path $OutputPath "$($manifest.name)-$($manifest.version).vsix"
     $null = New-Item $OutputPath -ItemType Directory -Force
 

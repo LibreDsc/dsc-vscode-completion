@@ -15,6 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check tag against package.json
+        id: package_version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag '$env:GITHUB_REF_NAME' does not match version '$version' in package.json. Run './build.ps1 -Version <version>' and commit the result before tagging."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Release notes from changelog
+        shell: pwsh
+        run: ./build.ps1 -ReleaseNotes | Set-Content (Join-Path $env:RUNNER_TEMP 'release-notes.md')
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -25,10 +39,6 @@ jobs:
         shell: pwsh
         run: ./build.ps1 -Package
 
-      - name: Get version from package.json
-        id: package_version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
@@ -36,7 +46,7 @@ jobs:
           draft: false
           prerelease: false
           files: bin/*.vsix
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
