@@ -1,0 +1,1782 @@
+{
+  "generatedFrom": "PowerShell/DSC v3.4.0-preview.4-1-gfffea1f7",
+  "functions": [
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "add",
+      "description": "Adds two or more numbers together",
+      "syntax": "add( <number>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "and",
+      "description": "Evaluates if all arguments are true",
+      "syntax": "and( <bool>, <bool>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Boolean"
+        ],
+        [
+          "Boolean"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ],
+      "remainingArgAcceptedTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Array"
+      ],
+      "name": "array",
+      "description": "Convert the value to an array",
+      "syntax": "array( <string | number | object | array> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Number",
+          "Object",
+          "Array"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "base64",
+      "description": "Encodes a string to Base64 format",
+      "syntax": "base64( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "base64ToString",
+      "description": "Converts a base64 representation to a string",
+      "syntax": "base64ToString( <base64> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "bool",
+      "description": "Converts a string or number to a boolean",
+      "syntax": "bool( <string | number> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Cidr"
+      ],
+      "name": "cidrHost",
+      "description": "Calculates the usable IP address of the host with the specified index on the specified IP address range in CIDR notation",
+      "syntax": "cidrHost( <cidr>, <hostIndex> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Cidr"
+      ],
+      "name": "cidrSubnet",
+      "description": "Splits the specified IP address range in CIDR notation into subnets with a new CIDR value and returns the IP address range of the subnet with the specified index",
+      "syntax": "cidrSubnet( <cidr>, <newCidr>, <subnetIndex> )",
+      "minArgs": 3,
+      "maxArgs": 3,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "coalesce",
+      "description": "Returns the first non-null value from a list of arguments",
+      "syntax": "coalesce( <value>, ... )",
+      "minArgs": 1,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Boolean",
+          "Null",
+          "Number",
+          "Object",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Null",
+        "Number",
+        "Object",
+        "String"
+      ],
+      "remainingArgAcceptedTypes": []
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "concat",
+      "description": "Concatenates two or more strings or arrays",
+      "syntax": "concat( <string | array>, <string | array>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Array"
+        ],
+        [
+          "String",
+          "Array"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Array"
+      ],
+      "constraints": "All arguments must be of the same type (all strings or all arrays)",
+      "remainingArgAcceptedTypes": [
+        "String",
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object",
+        "String"
+      ],
+      "name": "contains",
+      "description": "Checks if an array, object, or string contains a specific item",
+      "syntax": "contains( <array | object | string>, <item> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object",
+          "String"
+        ],
+        [
+          "String",
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Deployment"
+      ],
+      "name": "context",
+      "description": "Retrieves context information about the current execution environment",
+      "syntax": "context()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "copyIndex",
+      "description": "Returns the current copy index",
+      "syntax": "copyIndex( [offset] ); copyIndex( <loopName>, [offset] )",
+      "minArgs": 0,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ],
+      "constraints": "The 'copyIndex()' function can only be used when processing a 'Copy' loop"
+    },
+    {
+      "category": [
+        "Array"
+      ],
+      "name": "createArray",
+      "description": "Creates an array from the given elements",
+      "syntax": "createArray( [value], ... )",
+      "minArgs": 0,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Array"
+      ],
+      "constraints": "All arguments must be of the same type",
+      "remainingArgAcceptedTypes": []
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "createObject",
+      "description": "Creates an object from the given key-value pairs",
+      "syntax": "createObject( [key], [value], ... )",
+      "minArgs": 0,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Object"
+      ],
+      "constraints": "Arguments must be provided in key-value pairs",
+      "remainingArgAcceptedTypes": []
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "dataUri",
+      "description": "Converts a value to a data URI",
+      "syntax": "dataUri( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "dataUriToString",
+      "description": "Converts a data URI formatted value to a string",
+      "syntax": "dataUriToString( <dataUri> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ],
+      "constraints": "Data URI must be in the format: data:[<mediatype>][;base64],<data>"
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "div",
+      "description": "Divides the first number by the second",
+      "syntax": "div( <number>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object",
+        "String"
+      ],
+      "name": "empty",
+      "description": "Checks if an array, object, or string is empty",
+      "syntax": "empty( <array | object | string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "endsWith",
+      "description": "Checks if a string ends with a specific suffix",
+      "syntax": "endsWith( <string>, <suffix> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "envvar",
+      "description": "Retrieves the value of an environment variable",
+      "syntax": "envvar( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "equals",
+      "description": "Evaluates if the two values are the same",
+      "syntax": "equals( <value>, <value> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Null",
+          "Number",
+          "String",
+          "Array",
+          "Object"
+        ],
+        [
+          "Null",
+          "Number",
+          "String",
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "false",
+      "description": "Returns the boolean value false",
+      "syntax": "false()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Lambda"
+      ],
+      "name": "filter",
+      "description": "Filters an array with a custom filtering function",
+      "syntax": "filter( <array>, <lambda> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "Lambda"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "first",
+      "description": "Returns the first element of an array or first character of a string",
+      "syntax": "first( <array | string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Number",
+        "Array",
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "format",
+      "description": "Formats a string using the given arguments",
+      "syntax": "format( <string>, <value>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ],
+      "remainingArgAcceptedTypes": []
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "greater",
+      "description": "Evaluates if the first value is greater than the second value",
+      "syntax": "greater( <value>, <value> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "String"
+        ],
+        [
+          "Number",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "greaterOrEquals",
+      "description": "Evaluates if the first value is greater than or equal to the second value",
+      "syntax": "greaterOrEquals( <value>, <value> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "String"
+        ],
+        [
+          "Number",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "if",
+      "description": "Evaluates a condition and returns second value if true, otherwise returns third value",
+      "syntax": "if( <condition>, <value_if_true>, <value_if_false> )",
+      "minArgs": 3,
+      "maxArgs": 3,
+      "acceptedArgOrderedTypes": [
+        [
+          "Boolean"
+        ],
+        [
+          "String",
+          "Number",
+          "Array",
+          "Object"
+        ],
+        [
+          "String",
+          "Number",
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Number",
+        "Array",
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "indexOf",
+      "description": "Returns the index of the first occurrence of an item in an array",
+      "syntax": "indexOf( <array>, <item> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "String",
+          "Number",
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "int",
+      "description": "Converts a string or number to an integer",
+      "syntax": "int( <string | number> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object"
+      ],
+      "name": "intersection",
+      "description": "Returns a single array or object with the common elements from the parameters",
+      "syntax": "intersection( <array | object>, <array | object>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object"
+        ],
+        [
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Object"
+      ],
+      "constraints": "Arguments must either be all arrays or all objects",
+      "remainingArgAcceptedTypes": [
+        "Array",
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "items",
+      "description": "Converts a dictionary object to an array of objects with key and value properties",
+      "syntax": "items( <object> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "join",
+      "description": "Joins the elements of an array into a single string, separated using a delimiter.",
+      "syntax": "join( <array>, <delimiter> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "json",
+      "description": "Converts a valid JSON string into a JSON data type",
+      "syntax": "json( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Object",
+        "Array",
+        "String",
+        "Number",
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Lambda"
+      ],
+      "name": "lambda",
+      "description": "Creates a lambda function with parameters and a body expression",
+      "syntax": "lambda( <param1>, [param2], ..., <body> )",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Lambda"
+      ],
+      "constraints": "Lambda function must have at least one parameter and a body expression"
+    },
+    {
+      "category": [
+        "Lambda"
+      ],
+      "name": "lambdaVariables",
+      "description": "Retrieves the value of a lambda parameter",
+      "syntax": "lambdaVariables( <name> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Null",
+        "Number",
+        "Object",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "last",
+      "description": "Returns the last element of an array or last character of a string",
+      "syntax": "last( <array | string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Number",
+        "Array",
+        "Object",
+        "Null"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "lastIndexOf",
+      "description": "Returns the index of the last occurrence of an item in an array",
+      "syntax": "lastIndexOf( <array>, <item> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "String",
+          "Number",
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object",
+        "String"
+      ],
+      "name": "length",
+      "description": "Returns the length of a string, array, or object",
+      "syntax": "length( <string | array | object> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "less",
+      "description": "Evaluates if the first value is less than the second value",
+      "syntax": "less( <value>, <value> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "String"
+        ],
+        [
+          "Number",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Comparison"
+      ],
+      "name": "lessOrEquals",
+      "description": "Evaluates if the first value is less than or equal to the second value",
+      "syntax": "lessOrEquals( <value>, <value> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "String"
+        ],
+        [
+          "Number",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Lambda"
+      ],
+      "name": "map",
+      "description": "Transforms an array by applying a lambda function to each element",
+      "syntax": "map( <array>, <lambda> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "Lambda"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "max",
+      "description": "Returns the largest number from a list of numbers",
+      "syntax": "max( <number>, [number], ... )",
+      "minArgs": 1,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "Array"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ],
+      "remainingArgAcceptedTypes": [
+        "Number",
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "min",
+      "description": "Returns the smallest number from a list of numbers",
+      "syntax": "min( <number>, [number], ... )",
+      "minArgs": 1,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number",
+          "Array"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ],
+      "remainingArgAcceptedTypes": [
+        "Number",
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "mod",
+      "description": "Divides the first number by the second and returns the remainder",
+      "syntax": "mod( <number>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "mul",
+      "description": "Multiplies two or more numbers together",
+      "syntax": "mul( <number>, <number>, ... )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "not",
+      "description": "Negates a boolean value",
+      "syntax": "not( <bool> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Boolean"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "null",
+      "description": "Returns a null value",
+      "syntax": "null()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Null"
+      ]
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "objectKeys",
+      "description": "Returns the keys from an object, where an object is a collection of key-value pairs",
+      "syntax": "objectKeys( <object> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "or",
+      "description": "Evaluates if any arguments are true",
+      "syntax": "or( <bool>, <bool>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Boolean"
+        ],
+        [
+          "Boolean"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ],
+      "remainingArgAcceptedTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Deployment"
+      ],
+      "name": "parameters",
+      "description": "Retrieves parameters from the configuration",
+      "syntax": "parameters( <key> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Number",
+        "Boolean",
+        "Object",
+        "Array",
+        "Null"
+      ],
+      "constraints": "This function cannot be called from within a parameters block"
+    },
+    {
+      "category": [
+        "Cidr"
+      ],
+      "name": "parseCidr",
+      "description": "Parses an IP address range in CIDR notation and returns network properties",
+      "syntax": "parseCidr( <cidr> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "path",
+      "description": "Concatenates multiple strings into a file path",
+      "syntax": "path( <string>, <string>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ],
+      "remainingArgAcceptedTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Deployment"
+      ],
+      "name": "properties",
+      "description": "Retrieves the properties of the current resourcecontext",
+      "syntax": "properties()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "Array"
+      ],
+      "name": "range",
+      "description": "Creates an array of integers from a starting integer and containing a number of items",
+      "syntax": "range( <startIndex>, <count> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Array"
+      ]
+    },
+    {
+      "category": [
+        "Resource"
+      ],
+      "name": "reference",
+      "description": "Retrieves the output of a previously executed resource",
+      "syntax": "reference( <resourceId> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Number",
+        "Object",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Resource"
+      ],
+      "name": "resourceId",
+      "description": "Constructs a resource ID from the given type and name",
+      "syntax": "resourceId( <type>, <name> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "restartRequired",
+      "description": "Determines if a restart is required.  The `name` argument is required for process and service, but not allowed for system.",
+      "syntax": "restartRequired( <process | service | system>, [name] )",
+      "minArgs": 1,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ],
+      "constraints": "The `name` argument is required for process and service, but not allowed for system"
+    },
+    {
+      "category": [
+        "Deployment"
+      ],
+      "name": "secret",
+      "description": "Retrieves a secret from a vault",
+      "syntax": "secret( <name>, [vault] )",
+      "minArgs": 1,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ],
+      "constraints": "If vault is not specified, the secret must be the same across all vaults"
+    },
+    {
+      "category": [
+        "Object"
+      ],
+      "name": "shallowMerge",
+      "description": "Combines an array of objects where only the top-level objects are merged",
+      "syntax": "shallowMerge( <array_of_objects> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ]
+      ],
+      "returnTypes": [
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "skip",
+      "description": "Returns an array with all elements after the specified number, or a string with all characters after the specified number",
+      "syntax": "skip( <array | string>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "String"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "startsWith",
+      "description": "Checks if a string starts with a specific prefix",
+      "syntax": "startsWith( <string>, <prefix> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "stateChanged",
+      "description": "Returns true if the state of the resource has changed since the last execution of the configuration, otherwise returns false.  If the resource has not executed yet or does not exist, an error is returned.",
+      "syntax": "stateChanged( <resourceId> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "stdout",
+      "description": "Returns the standard output from the last executed resource.",
+      "syntax": "stdout()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "string",
+      "description": "Converts a value to a string",
+      "syntax": "string( <value> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String",
+          "Number",
+          "Boolean",
+          "Null",
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Numeric"
+      ],
+      "name": "sub",
+      "description": "Subtracts the second number from the first",
+      "syntax": "sub( <number>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Number"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "substring",
+      "description": "Returns a substring that starts at the specified character position and contains the specified number of characters",
+      "syntax": "substring( <string>, <startIndex>, [length] )",
+      "minArgs": 2,
+      "maxArgs": 3,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "Number"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "systemRoot",
+      "description": "Returns the system root path",
+      "syntax": "systemRoot()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "String"
+      ],
+      "name": "take",
+      "description": "Returns an array with the specified number of elements from the start, or a string with the specified number of characters from the start",
+      "syntax": "take( <array | string>, <number> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "String"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "toLower",
+      "description": "Converts the specified string to lower case",
+      "syntax": "toLower( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "toUpper",
+      "description": "Converts the specified string to upper case",
+      "syntax": "toUpper( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "trim",
+      "description": "Removes all leading and trailing white-space characters from the specified string",
+      "syntax": "trim( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Logical"
+      ],
+      "name": "true",
+      "description": "Returns the boolean value true",
+      "syntax": "true()",
+      "minArgs": 0,
+      "maxArgs": 0,
+      "acceptedArgOrderedTypes": [],
+      "returnTypes": [
+        "Boolean"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object"
+      ],
+      "name": "tryGet",
+      "description": "Attempts to retrieve a value from an array (by index) or object (by key).  Null is returned if the key or index does not exist.",
+      "syntax": "tryGet( <array | object>, <key | index> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object"
+        ],
+        [
+          "Number",
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Null",
+        "Number",
+        "Object",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Array"
+      ],
+      "name": "tryIndexFromEnd",
+      "description": "Retrieves a value from an array by counting backward from the end. Returns null if the index is out of range.",
+      "syntax": "tryIndexFromEnd( <array>, <index> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array"
+        ],
+        [
+          "Number"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Null",
+        "Number",
+        "Object",
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "System"
+      ],
+      "name": "tryWhich",
+      "description": "Attempts to locate an executable in the system PATH.  Null is returned if the executable is not found otherwise the full path to the executable is returned.",
+      "syntax": "tryWhich( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String",
+        "Null"
+      ]
+    },
+    {
+      "category": [
+        "Array",
+        "Object"
+      ],
+      "name": "union",
+      "description": "Returns a single array or object with all elements from the parameters",
+      "syntax": "union( <array | object>, <array | object>, ... )",
+      "minArgs": 2,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "Array",
+          "Object"
+        ],
+        [
+          "Array",
+          "Object"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Object"
+      ],
+      "remainingArgAcceptedTypes": [
+        "Array",
+        "Object"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "uniqueString",
+      "description": "Returns a deterministic unique string from the given strings",
+      "syntax": "uniqueString( <string>, [string], ... )",
+      "minArgs": 1,
+      "maxArgs": null,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ],
+      "remainingArgAcceptedTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "uri",
+      "description": "Creates an absolute URI by combining the baseUri and the relativeUri string",
+      "syntax": "uri( <baseUri>, <relativeUri> )",
+      "minArgs": 2,
+      "maxArgs": 2,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ],
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "uriComponent",
+      "description": "Encodes a URI component using percent-encoding",
+      "syntax": "uriComponent( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "String"
+      ],
+      "name": "uriComponentToString",
+      "description": "Returns a string of a URI encoded value",
+      "syntax": "uriComponentToString( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Date"
+      ],
+      "name": "utcNow",
+      "description": "Returns the current UTC time",
+      "syntax": "utcNow( [format] )",
+      "minArgs": 0,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "String"
+      ]
+    },
+    {
+      "category": [
+        "Deployment"
+      ],
+      "name": "variables",
+      "description": "Retrieves the value of a variable",
+      "syntax": "variables( <string> )",
+      "minArgs": 1,
+      "maxArgs": 1,
+      "acceptedArgOrderedTypes": [
+        [
+          "String"
+        ]
+      ],
+      "returnTypes": [
+        "Array",
+        "Boolean",
+        "Number",
+        "Object",
+        "String"
+      ]
+    }
+  ]
+}

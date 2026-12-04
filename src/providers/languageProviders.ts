@@ -1,0 +1,166 @@
+// Copyright (c) LibreDsc.
+// Licensed under the MIT License.
+
+import * as vscode from 'vscode';
+import { isJsonDocument } from '../config';
+import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
+import { buildModel } from '../language/docModel';
+import { getHover, getSignatureHelp } from '../language/hover';
+import { parse, rangeOf } from '../language/yamlDoc';
+import { Log } from '../types';
+
+const KINDS: Record<CompletionKind, vscode.CompletionItemKind> = {
+    resource: vscode.CompletionItemKind.Class,
+    property: vscode.CompletionItemKind.Property,
+    value: vscode.CompletionItemKind.Value,
+    enum: vscode.CompletionItemKind.EnumMember,
+    function: vscode.CompletionItemKind.Function,
+    reference: vscode.CompletionItemKind.Reference,
+    snippet: vscode.CompletionItemKind.Snippet,
+};
+
+/** How long completion waits for the schema of the resource under the cursor before answering without it. */
+const SCHEMA_WAIT_MS = 2500;
+
+function toRange(document: vscode.TextDocument, range: { start: number; end: number }): vscode.Range {
+    return new vscode.Range(document.positionAt(range.start), document.positionAt(range.end));
+}
+
+function markdown(text: string | undefined): vscode.MarkdownString | undefined {
+    return text ? new vscode.MarkdownString(text) : undefined;
+}
+
+/** The type of the resource instance the offset is in (the last instance that starts before it). */
+function instanceTypeAt(text: string, offset: number, isJson: boolean, registry: ResourceRegistry): string | undefined {
+    const parsed = parse(text, isJson);
+    let found: string | undefined;
+    for (const instance of buildModel(parsed, registry).instances) {
+        const range = rangeOf(instance.map);
+        if (range && range.start <= offset && instance.type) {
+            found = instance.type;
+        }
+    }
+    return found;
+}
+
+export class DscCompletionProvider implements vscode.CompletionItemProvider {
+    static readonly triggerCharacters = [':', ' ', '[', '(', "'", '"', ','];
+
+    constructor(
+        private readonly log: Log,
+        private readonly registry: ResourceRegistry,
+        private readonly ensureStarted: () => void,
+    ) {}
+
+    async provideCompletionItems(
+        document: vscode.TextDocument,
+        position: vscode.Position,
+        token: vscode.CancellationToken,
+        context: vscode.CompletionContext,
+    ): Promise<vscode.CompletionItem[] | undefined> {
+        this.ensureStarted();
+        const text = document.getText();
+        const offset = document.offsetAt(position);
+        const isJson = isJsonDocument(document);
+
+        // Adapted resources are listed without a schema; fetch it when the user starts working on one.
+        const type = instanceTypeAt(text, offset, isJson, this.registry);
+        if (type && this.registry.getResource(type)?.schemaState === 'unknown') {
+            await Promise.race([
+                this.registry.ensureSchema(type),
+                new Promise<void>(resolve => setTimeout(resolve, SCHEMA_WAIT_MS)),
+            ]);
+            if (token.isCancellationRequested) {
+                return undefined;
+            }
+        }
+
+        let specs: CompletionSpec[];
+        try {
+            specs = getCompletions(
+                {
+                    text,
+                    offset,
+                    isJson,
+                    explicit: context.triggerKind === vscode.CompletionTriggerKind.Invoke,
+                    triggerCharacter: context.triggerCharacter,
+                },
+                this.registry,
+            );
+        } catch (error) {
+            this.log.error('Completion failed', error);
+            return undefined;
+        }
+        if (specs.length === 0) {
+            return undefined;
+        }
+
+        this.log.trace(`Providing ${specs.length} completion(s)`);
+        return specs.map(spec => {
+            const item = new vscode.CompletionItem(spec.label, KINDS[spec.kind]);
+            item.detail = spec.detail;
+            item.documentation = markdown(spec.documentation);
+            item.insertText = spec.isSnippet ? new vscode.SnippetString(spec.insertText) : spec.insertText;
+            item.range = toRange(document, spec.replace);
+            item.filterText = spec.filterText;
+            item.sortText = spec.sortText;
+            item.preselect = spec.preselect;
+            if (spec.deprecated) {
+                item.tags = [vscode.CompletionItemTag.Deprecated];
+            }
+            if (spec.retrigger) {
+                item.command = { command: 'editor.action.triggerSuggest', title: 'Suggest' };
+            }
+            return item;
+        });
+    }
+}
+
+export class DscHoverProvider implements vscode.HoverProvider {
+    constructor(
+        private readonly log: Log,
+        private readonly registry: ResourceRegistry,
+        private readonly ensureStarted: () => void,
+    ) {}
+
+    provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
+        this.ensureStarted();
+        try {
+            const parsed = parse(document.getText(), isJsonDocument(document));
+            const hover = getHover(parsed, document.offsetAt(position), this.registry);
+            return hover ? new vscode.Hover(new vscode.MarkdownString(hover.contents), toRange(document, hover.range)) : undefined;
+        } catch (error) {
+            this.log.error('Hover failed', error);
+            return undefined;
+        }
+    }
+}
+
+export class DscSignatureHelpProvider implements vscode.SignatureHelpProvider {
+    static readonly triggerCharacters = ['(', ','];
+
+    constructor(
+        private readonly log: Log,
+        private readonly registry: ResourceRegistry,
+    ) {}
+
+    provideSignatureHelp(document: vscode.TextDocument, position: vscode.Position): vscode.SignatureHelp | undefined {
+        try {
+            const spec = getSignatureHelp(document.getText(), document.offsetAt(position), isJsonDocument(document), this.registry);
+            if (!spec) {
+                return undefined;
+            }
+            const signature = new vscode.SignatureInformation(spec.label, markdown(spec.documentation));
+            signature.parameters = spec.parameters.map(range => new vscode.ParameterInformation([range.start, range.end]));
+            const help = new vscode.SignatureHelp();
+            help.signatures = [signature];
+            help.activeSignature = 0;
+            help.activeParameter = spec.activeParameter;
+            return help;
+        } catch (error) {
+            this.log.error('Signature help failed', error);
+            return undefined;
+        }
+    }
+}

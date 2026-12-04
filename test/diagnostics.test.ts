@@ -1,0 +1,294 @@
+// Copyright (c) LibreDsc.
+// Licensed under the MIT License.
+
+import * as assert from 'assert';
+import { describe, it } from 'mocha';
+import { DiagnosticSpec, validate } from '../src/language/diagnostics';
+import { parse } from '../src/language/yamlDoc';
+import { KnowledgeOptions, SCHEMA_LINE, applyEdits, knowledge } from './helpers';
+
+function check(text: string, options: KnowledgeOptions & { isJson?: boolean } = {}): DiagnosticSpec[] {
+    return validate(parse(text, options.isJson ?? false), knowledge(options));
+}
+
+function codes(diagnostics: DiagnosticSpec[]): string[] {
+    return diagnostics.map(diagnostic => diagnostic.code);
+}
+
+function only(diagnostics: DiagnosticSpec[]): DiagnosticSpec {
+    assert.strictEqual(diagnostics.length, 1, `Expected one diagnostic but got: ${JSON.stringify(diagnostics.map(d => d.message))}`);
+    return diagnostics[0];
+}
+
+function fixed(text: string, diagnostic: DiagnosticSpec): string {
+    assert.ok(diagnostic.fixes && diagnostic.fixes.length > 0, 'Expected the diagnostic to offer a fix');
+    return applyEdits(text, diagnostic.fixes[0].edits);
+}
+
+const HEAD = `${SCHEMA_LINE}\nresources:\n`;
+
+describe('Diagnostics', () => {
+    it('accepts a valid document', () => {
+        const text = `${SCHEMA_LINE}
+parameters:
+  prefix:
+    type: string
+    defaultValue: dev
+variables:
+  region: west
+resources:
+  - name: reg
+    type: Microsoft.Windows/Registry
+    properties:
+      keyPath: HKCU\\Software\\Example
+      valueName: "[concat(parameters('prefix'), '-', variables('region'))]"
+      valueData:
+        String: hello
+      _exist: true
+  - name: svc
+    type: Microsoft.Windows/Service
+    dependsOn:
+      - "[resourceId('Microsoft.Windows/Registry', 'reg')]"
+    properties:
+      name: Spooler
+      startType: Manual
+      delayed: "[equals(parameters('prefix'), 'dev')]"
+`;
+        assert.deepStrictEqual(check(text), []);
+    });
+
+    describe('document structure', () => {
+        it('reports a missing $schema and offers to add it', () => {
+            const text = 'resources:\n  - name: a\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: hi\n';
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'missingProperty');
+            assert.strictEqual(diagnostic.severity, 'error');
+            assert.ok(fixed(text, diagnostic).startsWith(`${SCHEMA_LINE}\nresources:`));
+        });
+
+        it('reports unknown top-level keys with a suggestion', () => {
+            const text = `${SCHEMA_LINE}\nparameter:\n  x:\n    type: string\nresources: []\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unknownProperty');
+            assert.match(diagnostic.message, /Did you mean 'parameters'/);
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'parameter');
+            assert.ok(fixed(text, diagnostic).includes('\nparameters:\n'));
+        });
+
+        it('reports instances without a type or name', () => {
+            const diagnostic = only(check(`${HEAD}  - name: a\n    properties:\n      output: hi\n`));
+            assert.strictEqual(diagnostic.code, 'missingProperty');
+            assert.match(diagnostic.message, /'type'/);
+        });
+
+        it('reports unknown instance keys', () => {
+            const diagnostic = only(check(`${HEAD}  - name: a\n    type: Microsoft.DSC.Debug/Echo\n    dependson: []\n    properties:\n      output: hi\n`));
+            assert.match(diagnostic.message, /Did you mean 'dependsOn'/);
+        });
+
+        it('reports invalid values for document settings', () => {
+            const diagnostic = only(check(`${SCHEMA_LINE}\ndirectives:\n  securityContext: admin\nresources: []\n`));
+            assert.strictEqual(diagnostic.code, 'enum');
+            assert.match(diagnostic.message, /'current', 'elevated', 'restricted'/);
+        });
+
+        it('says nothing about documents that are not a mapping yet', () => {
+            assert.deepStrictEqual(check(''), []);
+            assert.deepStrictEqual(check('just text'), []);
+        });
+    });
+
+    describe('resource instances', () => {
+        it('reports unknown resource types with a suggestion', () => {
+            const text = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registy\n    properties:\n      keyPath: HKCU\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unknownResource');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'Microsoft.Windows/Registy');
+            assert.ok(fixed(text, diagnostic).includes('type: Microsoft.Windows/Registry\n'));
+        });
+
+        it('does not judge resource types before discovery has finished', () => {
+            const text = `${HEAD}  - name: x\n    type: Some/Resource\n`;
+            assert.deepStrictEqual(check(text, { ready: false }), []);
+            assert.deepStrictEqual(check(text, { resources: [] }), []);
+        });
+
+        it('reports unknown properties, including wrong casing', () => {
+            const text = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registry\n    properties:\n      keypath: HKCU\n`;
+            // The required keyPath is "missing" too, but one diagnostic with a fix says it all.
+            const unknown = only(check(text));
+            assert.strictEqual(unknown.code, 'unknownProperty');
+            assert.match(unknown.message, /Property 'keypath' is not defined by Microsoft.Windows\/Registry. Did you mean 'keyPath'/);
+            assert.deepStrictEqual(check(fixed(text, unknown)), []);
+        });
+
+        it('reports missing required properties and can add them', () => {
+            const text = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registry\n    properties:\n      valueName: x\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'missingProperty');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'properties');
+            assert.ok(fixed(text, diagnostic).includes('      valueName: x\n      keyPath: \n'));
+        });
+
+        it('reports required properties when properties is missing entirely', () => {
+            const text = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registry\n`;
+            const diagnostic = only(check(text));
+            assert.match(diagnostic.message, /requires the property 'keyPath'/);
+            assert.ok(fixed(text, diagnostic).includes('    type: Microsoft.Windows/Registry\n    properties:\n      keyPath: \n'));
+        });
+
+        it('reports values outside an enum and suggests the closest one', () => {
+            const text = `${HEAD}  - name: svc\n    type: Microsoft.Windows/Service\n    properties:\n      name: Spooler\n      startType: manual\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'enum');
+            assert.ok(fixed(text, diagnostic).includes('startType: Manual\n'));
+        });
+
+        it('reports type mismatches and offers to quote numbers', () => {
+            const text = `${HEAD}  - name: svc\n    type: Microsoft.Windows/Service\n    properties:\n      name: 123\n      retries: many\n`;
+            const diagnostics = check(text);
+            assert.deepStrictEqual(codes(diagnostics), ['type', 'type']);
+            assert.match(diagnostics[0].message, /Expected string for 'name' but found integer/);
+            assert.ok(fixed(text, diagnostics[0]).includes('name: "123"\n'));
+            assert.match(diagnostics[1].message, /Expected integer for 'retries' but found string/);
+        });
+
+        it('does not judge expressions or empty values', () => {
+            const text = `${HEAD}  - name: svc\n    type: Microsoft.Windows/Service\n    properties:\n      name: Spooler\n      retries: "[int('3')]"\n      startType:\n`;
+            assert.deepStrictEqual(check(text), []);
+        });
+
+        it('validates nested objects against the matching branch', () => {
+            const good = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registry\n    properties:\n      keyPath: HKCU\n      valueData:\n        DWord: 5\n`;
+            assert.deepStrictEqual(check(good), []);
+            const bad = `${HEAD}  - name: reg\n    type: Microsoft.Windows/Registry\n    properties:\n      keyPath: HKCU\n      valueData:\n        Dword: 5\n`;
+            const diagnostic = only(check(bad));
+            assert.match(diagnostic.message, /Did you mean 'DWord'/);
+        });
+
+        it('validates objects inside arrays', () => {
+            const text = `${HEAD}  - name: fw\n    type: Microsoft.Windows/FirewallRuleList\n    properties:\n      rules:\n        - name: ssh\n          direction: In\n        - direction: Inbound\n`;
+            assert.deepStrictEqual(codes(check(text)), ['enum', 'missingProperty']);
+        });
+
+        it('reports duplicate instances of the same type and name', () => {
+            const text = `${HEAD}  - name: a\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: 1\n  - name: a\n    type: microsoft.dsc.debug/echo\n    properties:\n      output: 2\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'duplicateInstance');
+        });
+
+        it('marks deprecated resources', () => {
+            const diagnostic = only(check(`${HEAD}  - name: a\n    type: Old/Thing\n`));
+            assert.strictEqual(diagnostic.code, 'deprecatedResource');
+            assert.strictEqual(diagnostic.severity, 'hint');
+            assert.strictEqual(diagnostic.deprecated, true);
+        });
+
+        it('validates instances nested in a group', () => {
+            const text = `${HEAD}  - name: g\n    type: Microsoft.DSC/Group\n    properties:\n      resources:\n        - name: reg\n          type: Microsoft.Windows/Registry\n          properties:\n            keyPath: HKCU\n            bogus: 1\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'bogus');
+        });
+
+        it('does not validate properties of adapted resources as closed objects', () => {
+            const text = `${HEAD}  - name: env\n    type: PSDesiredStateConfiguration/Environment\n    properties:\n      Name: PATH\n      Ensure: Present\n`;
+            assert.deepStrictEqual(check(text), []);
+        });
+    });
+
+    describe('expressions', () => {
+        const doc = `${SCHEMA_LINE}\nparameters:\n  prefix:\n    type: string\nvariables:\n  region: west\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
+
+        it('reports unknown functions on the function name', () => {
+            const text = `${doc}"[concatt('a', 'b')]"\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unknownFunction');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'concatt');
+            assert.ok(fixed(text, diagnostic).includes(`"[concat('a', 'b')]"`));
+        });
+
+        it('reports wrong casing of function names', () => {
+            const diagnostic = only(check(`${doc}"[resourceid('a/b', 'c')]"\n`));
+            assert.match(diagnostic.message, /Did you mean 'resourceId'/);
+        });
+
+        it('reports the wrong number of arguments', () => {
+            assert.match(only(check(`${doc}"[concat('a')]"\n`)).message, /'concat' expects at least 2 arguments but got 1/);
+            assert.match(only(check(`${doc}"[toLower('a', 'b')]"\n`)).message, /expects 1 argument but got 2/);
+            assert.match(only(check(`${doc}"[true(1)]"\n`)).message, /expects no arguments/);
+        });
+
+        it('reports undefined parameters and variables', () => {
+            const text = `${doc}"[concat(parameters('prefx'), variables('zone'))]"\n`;
+            const diagnostics = check(text);
+            assert.deepStrictEqual(codes(diagnostics), ['unknownParameter', 'unknownVariable']);
+            assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), "'prefx'");
+            assert.ok(fixed(text, diagnostics[0]).includes("parameters('prefix')"));
+        });
+
+        it('reports resourceId calls that match no instance', () => {
+            const text = `${doc}hi\n  - name: two\n    type: Microsoft.DSC.Debug/Echo\n    dependsOn:\n      - "[resourceId('Microsoft.DSC.Debug/Echo', 'on')]"\n    properties:\n      output: hi\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unknownInstance');
+            assert.ok(fixed(text, diagnostic).includes("resourceId('Microsoft.DSC.Debug/Echo', 'one')"));
+        });
+
+        it('reports syntax errors', () => {
+            const diagnostic = only(check(`${doc}"[concat('a', 'b'"\n`));
+            assert.strictEqual(diagnostic.code, 'expression');
+        });
+
+        it('maps ranges through escapes in single-quoted YAML strings', () => {
+            const text = `${doc}'[concat(''a'', nope(''b''))]'\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'nope');
+        });
+
+        it('spots expressions that are missing their quotes', () => {
+            const text = `${doc}[concat('a', parameters('prefix'))]\n`;
+            const diagnostics = check(text).filter(d => d.code === 'unquotedExpression');
+            assert.strictEqual(diagnostics.length, 1);
+            assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), "[concat('a', parameters('prefix'))]");
+            const repaired = fixed(text, diagnostics[0]);
+            assert.ok(repaired.includes(`output: "[concat('a', parameters('prefix'))]"`));
+            assert.deepStrictEqual(check(repaired), []);
+            // Ordinary lists are left alone.
+            assert.deepStrictEqual(check(`${doc}[one, two]\n`), []);
+            // Where a string is expected, the missing quotes are the one thing reported.
+            const typed = `${SCHEMA_LINE}\nresources:\n  - name: svc\n    type: Microsoft.Windows/Service\n    properties:\n      name: [toLower('Spooler')]\n`;
+            assert.deepStrictEqual(codes(check(typed)), ['unquotedExpression']);
+        });
+
+        it('leaves escaped brackets and metadata alone', () => {
+            assert.deepStrictEqual(check(`${doc}"[[not an expression]"\n`), []);
+            assert.deepStrictEqual(check(`${SCHEMA_LINE}\nmetadata:\n  note: "[draft]"\nresources: []\n`), []);
+        });
+
+        it('accepts user-defined functions and their own parameters', () => {
+            const text = `${SCHEMA_LINE}\nfunctions:\n  - namespace: Contoso\n    members:\n      greet:\n        parameters:\n          - name: who\n            type: string\n        output:\n          type: string\n          value: "[concat('hi ', parameters('who'))]"\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[Contoso.greet('you')]"\n`;
+            assert.deepStrictEqual(check(text), []);
+            const diagnostic = only(check(text.replace('Contoso.greet(', 'Contoso.great(')));
+            assert.match(diagnostic.message, /Unknown user-defined function 'Contoso.great'/);
+        });
+
+        it('skips function checks when the function list is unknown', () => {
+            assert.deepStrictEqual(check(`${doc}"[somethingNew('a')]"\n`, { functions: [] }), []);
+        });
+    });
+
+    describe('JSON documents', () => {
+        it('validates JSON the same way', () => {
+            const text = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                resources: [
+                    { name: 'svc', type: 'Microsoft.Windows/Service', properties: { name: 'Spooler', startType: 'manual', extra: true } },
+                ],
+            }, null, '\t');
+            const diagnostics = check(text, { isJson: true });
+            assert.deepStrictEqual(codes(diagnostics), ['enum', 'unknownProperty']);
+            assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '"manual"');
+            assert.ok(fixed(text, diagnostics[0]).includes('"startType": "Manual"'));
+        });
+    });
+});
