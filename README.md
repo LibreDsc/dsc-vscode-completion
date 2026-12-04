@@ -2,7 +2,9 @@
 
 A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [Microsoft Desired State Configuration (DSC)](https://learn.microsoft.com/powershell/dsc/overview) configuration documents. It completes resource types, properties, values and expressions from the resources installed on your machine, reports problems while you type, and runs the document with `dsc` from the editor.
 
-<img src="/.images/demo.gif" width="750" height="500"/>
+<img src="/.images/demo.gif" alt="Completing a registry resource in an empty document, fixing two validation warnings with quick fixes, and previewing the changes with What-if" width="750" height="500"/>
+
+*The demo shows completion in an empty document, validation with quick fixes, and a What-if run with the result side by side.*
 
 ## Features
 
