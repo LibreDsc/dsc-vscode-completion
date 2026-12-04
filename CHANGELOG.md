@@ -4,6 +4,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+## [2026.2.0] - 2026-12-04
+
 ### Added
 
 - **Nested property completion**: properties of nested objects and of objects inside arrays are completed from the resource schema, including `oneOf` and `anyOf` branches
