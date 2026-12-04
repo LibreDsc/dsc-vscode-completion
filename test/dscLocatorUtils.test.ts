@@ -49,14 +49,14 @@ describe('DSC Locator Utilities', () => {
             assert.strictEqual(isExecutableAvailable('C:\\dsc\\dsc.exe', 'win32', fsMock), false);
         });
 
-        it('returns undefined on linux when file is not executable', () => {
+        it('returns undefined on linux when statSync fails', () => {
             const fsMock: FileSystemLike = {
-                statSync: () => makeStat('file'),
-                lstatSync: () => makeStat('file'),
-                readlinkSync: () => '',
-                accessSync: () => {
-                    throw makeError('EACCES');
+                statSync: () => {
+                    throw makeError('ENOENT');
                 },
+                lstatSync: () => makeStat('symlink'),
+                readlinkSync: () => '/usr/bin/dsc',
+                accessSync: () => undefined,
             };
             assert.strictEqual(resolveExecutableKind('/usr/local/bin/dsc', 'linux', fsMock), undefined);
         });
@@ -223,6 +223,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: 'C:\\Program Files\\dsc\\dsc.exe',
                 dscRoot: 'C:\\Program Files\\dsc',
+                kind: 'file',
             });
         });
 
@@ -262,6 +263,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: aliasPath,
                 dscRoot: undefined,
+                kind: 'alias',
             });
         });
 
@@ -287,6 +289,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: regularInWindowsApps,
                 dscRoot: 'C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps',
+                kind: 'file',
             });
         });
 
@@ -317,6 +320,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: workingExe,
                 dscRoot: 'C:\\working',
+                kind: 'file',
             });
         });
 
@@ -352,6 +356,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: firstPath,
                 dscRoot: 'C:\\first',
+                kind: 'file',
             });
         });
 
@@ -374,6 +379,7 @@ describe('DSC Locator Utilities', () => {
             assert.deepStrictEqual(result, {
                 dscPath: expectedPath,
                 dscRoot: spacedDir,
+                kind: 'file',
             });
         });
 

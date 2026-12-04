@@ -19,6 +19,7 @@ export type ExecutableKind = 'file' | 'alias';
 export interface DscLocation {
     dscPath: string;
     dscRoot?: string;
+    kind: ExecutableKind;
 }
 
 /**
@@ -39,13 +40,7 @@ export function resolveExecutableKind(
 ): ExecutableKind | undefined {
     try {
         const stat = fsImpl.statSync(filePath);
-        if (!stat.isFile()) {
-            return undefined;
-        }
-        if (platform !== 'win32') {
-            fsImpl.accessSync(filePath, fs.constants.X_OK);
-        }
-        return 'file';
+        return stat.isFile() ? 'file' : undefined;
     } catch (err) {
         if (platform === 'win32') {
             const code = (err as NodeJS.ErrnoException).code;
@@ -116,6 +111,7 @@ export function findDscInPath(
             return {
                 dscPath: candidate,
                 dscRoot: kind === 'alias' ? undefined : dir,
+                kind,
             };
         }
     }
