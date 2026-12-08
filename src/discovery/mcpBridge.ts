@@ -4,11 +4,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { ExpressionParseResult, JsonSchema, Log } from '../types';
+import { ExpressionParseResult, JsonSchema, Log, ServerExpressionToken, ServerParseError, ServerTokenKind } from '../types';
 import { mcpToolPayload } from './parsers';
 
 const CONNECT_TIMEOUT_MS = 15000;
 const CALL_TIMEOUT_MS = 15000;
+const PARSE_CALL_TIMEOUT_MS = 1500;
+const UNAVAILABLE_COOLDOWN_MS = 60 * 1000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_EXPRESSION_BYTES = 64 * 1024;
 const MAX_BATCH_SIZE = 512;
@@ -18,6 +20,21 @@ const MAX_CACHE_ENTRIES = 1024;
 export type ServerSubcommand = 'server' | 'mcp';
 export type TransportFactory = (dscPath: string, subcommand: ServerSubcommand) => Transport;
 type FeatureSupport = 'unknown' | 'supported' | 'unsupported';
+type ExpressionBackend = 'server' | 'local';
+
+const VALID_TOKEN_KINDS = new Set<ServerTokenKind>([
+    'bracket',
+    'paren',
+    'comma',
+    'dot',
+    'namespace',
+    'function',
+    'property',
+    'string',
+    'number',
+    'boolean',
+    'unknown',
+]);
 
 export interface McpResourceDetail {
     type: string;
@@ -45,8 +62,104 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isParseResult(value: unknown): value is ExpressionParseResult {
-    return isRecord(value) && typeof value.isExpression === 'boolean' && typeof value.valid === 'boolean' && Array.isArray(value.errors);
+function isSpan(start: unknown, end: unknown, maxLen: number): boolean {
+    return typeof start === 'number'
+        && typeof end === 'number'
+        && Number.isInteger(start)
+        && Number.isInteger(end)
+        && start >= 0
+        && end >= start
+        && end <= maxLen;
+}
+
+function sanitizeToken(raw: unknown, maxLen: number): ServerExpressionToken | undefined {
+    if (!isRecord(raw) || typeof raw.kind !== 'string' || !VALID_TOKEN_KINDS.has(raw.kind as ServerTokenKind)) {
+        return undefined;
+    }
+    if (!isSpan(raw.start, raw.end, maxLen) || raw.start === raw.end) {
+        return undefined;
+    }
+    const token: ServerExpressionToken = {
+        kind: raw.kind as ServerTokenKind,
+        start: raw.start as number,
+        end: raw.end as number,
+    };
+    if (typeof raw.outer === 'boolean') {
+        token.outer = raw.outer;
+    }
+    if (typeof raw.callName === 'string') {
+        token.callName = raw.callName;
+    }
+    if (typeof raw.argIndex === 'number' && Number.isInteger(raw.argIndex) && raw.argIndex >= 0) {
+        token.argIndex = raw.argIndex;
+    }
+    return token;
+}
+
+function sanitizeError(raw: unknown, maxLen: number): ServerParseError | undefined {
+    if (!isRecord(raw) || typeof raw.message !== 'string' || !isSpan(raw.start, raw.end, maxLen)) {
+        return undefined;
+    }
+    const err: ServerParseError = {
+        message: raw.message,
+        start: raw.start as number,
+        end: raw.end as number,
+    };
+    if (typeof raw.code === 'string' || raw.code === null) {
+        err.code = raw.code;
+    }
+    return err;
+}
+
+function sanitizeParseResult(
+    value: unknown,
+    expressionLength: number,
+    includeTokens: boolean,
+    includeAst: boolean,
+): ExpressionParseResult | undefined {
+    if (!isRecord(value) || typeof value.isExpression !== 'boolean' || typeof value.valid !== 'boolean' || !Array.isArray(value.errors)) {
+        return undefined;
+    }
+    if (includeTokens && value.tokens !== undefined && !Array.isArray(value.tokens)) {
+        return undefined;
+    }
+
+    const errors: ServerParseError[] = [];
+    for (const item of value.errors) {
+        const sanitized = sanitizeError(item, expressionLength);
+        if (!sanitized) {
+            return undefined;
+        }
+        errors.push(sanitized);
+    }
+
+    let tokens: ServerExpressionToken[] | undefined;
+    if (Array.isArray(value.tokens)) {
+        tokens = [];
+        for (const item of value.tokens) {
+            const sanitized = sanitizeToken(item, expressionLength);
+            if (!sanitized) {
+                return undefined;
+            }
+            tokens.push(sanitized);
+        }
+    }
+
+    let ast = undefined;
+    if (includeAst && 'ast' in value) {
+        if (value.ast !== null && (!isRecord(value.ast) || typeof value.ast.kind !== 'string')) {
+            return undefined;
+        }
+        ast = value.ast as ExpressionParseResult['ast'];
+    }
+
+    return {
+        isExpression: value.isExpression,
+        valid: value.valid,
+        tokens,
+        ast,
+        errors,
+    };
 }
 
 function isUnsupportedToolError(error: unknown): boolean {
@@ -91,22 +204,28 @@ function chunkExpressions(expressions: string[]): string[][] {
 export class DscMcpBridge {
     private client: Client | undefined;
     private transport: Transport | undefined;
+    private pendingTransport: Transport | undefined;
     private connectedPath: string | undefined;
+    private activeSubcommand: ServerSubcommand | undefined;
     private connectPromise: Promise<void> | undefined;
     private idleTimer: ReturnType<typeof setTimeout> | undefined;
     private disposed = false;
+    private generation = 0;
+    private intentionalCloses = new WeakSet<Transport>();
 
     private readonly subcommands = new Map<string, ServerSubcommand>();
-    private readonly unavailablePaths = new Set<string>();
+    private readonly unavailableUntil = new Map<string, number>();
     private readonly parseSupport = new Map<string, FeatureSupport>();
     private readonly parseCache = new Map<string, CachedParseEntry>();
     private cachePath: string | undefined;
+    private lastBackendLog: string | undefined;
     private readonly connectListeners = new Set<() => void>();
 
     constructor(
         private readonly log: Log,
         private readonly idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
         private readonly transportFactory?: TransportFactory,
+        private readonly parseTimeoutMs = PARSE_CALL_TIMEOUT_MS,
     ) {}
 
     onDidConnect(listener: () => void): { dispose(): void } {
@@ -124,12 +243,33 @@ export class DscMcpBridge {
         }
     }
 
+    private logBackend(backend: ExpressionBackend, reason?: string): void {
+        const key = `${backend}:${reason ?? ''}`;
+        if (this.lastBackendLog === key) {
+            return;
+        }
+        this.lastBackendLog = key;
+        if (backend === 'server') {
+            this.log.debug('Expression backend: dsc server parse_expression');
+        } else {
+            this.log.info(`Expression backend: local parser (${reason ?? 'server unavailable'})`);
+        }
+    }
+
     isConnected(dscPath?: string): boolean {
         return !!this.client && (!dscPath || this.connectedPath === dscPath);
     }
 
     isUnavailable(dscPath: string): boolean {
-        return this.unavailablePaths.has(dscPath);
+        const until = this.unavailableUntil.get(dscPath);
+        if (until === undefined) {
+            return false;
+        }
+        if (Date.now() >= until) {
+            this.unavailableUntil.delete(dscPath);
+            return false;
+        }
+        return true;
     }
 
     isParseExpressionUnsupported(dscPath: string): boolean {
@@ -138,10 +278,12 @@ export class DscMcpBridge {
 
     /** Clears cached capability flags and parsed expressions (e.g. after `dsc.path` or `dsc.refresh`). */
     reset(): void {
-        this.unavailablePaths.clear();
+        this.generation++;
+        this.unavailableUntil.clear();
         this.parseSupport.clear();
         this.subcommands.clear();
         this.parseCache.clear();
+        this.lastBackendLog = undefined;
         void this.disconnect();
     }
 
@@ -173,22 +315,30 @@ export class DscMcpBridge {
             this.touchIdleTimer();
             return;
         }
-        if (this.connectPromise && this.connectedPath === dscPath) {
-            return this.connectPromise;
-        }
-        if (this.connectPromise) {
-            await this.connectPromise.catch(() => undefined);
-        }
-        if (this.client && this.connectedPath !== dscPath) {
-            await this.disconnect();
-        }
-        if (this.cachePath !== dscPath) {
-            this.parseCache.clear();
-            this.cachePath = dscPath;
-        }
 
-        this.connectedPath = dscPath;
-        const promise = this.establishConnection(dscPath).finally(() => {
+        const run = async (): Promise<void> => {
+            if (this.disposed) {
+                throw new Error('DSC server bridge is disposed');
+            }
+            if (this.client && this.connectedPath === dscPath) {
+                this.touchIdleTimer();
+                return;
+            }
+            if (this.client && this.connectedPath !== dscPath) {
+                await this.disconnect();
+            }
+            if (this.disposed) {
+                throw new Error('DSC server bridge is disposed');
+            }
+            if (this.cachePath !== dscPath) {
+                this.parseCache.clear();
+                this.cachePath = dscPath;
+            }
+            await this.establishConnection(dscPath, this.generation);
+        };
+
+        const prior = this.connectPromise;
+        const promise = (prior ? prior.catch(() => undefined).then(run) : run()).finally(() => {
             if (this.connectPromise === promise) {
                 this.connectPromise = undefined;
             }
@@ -199,24 +349,31 @@ export class DscMcpBridge {
 
     /** Starts connecting in the background without blocking callers; notifies `onDidConnect` on success. */
     startConnect(dscPath: string): void {
-        if (this.disposed || this.isConnected(dscPath) || this.connectPromise || this.unavailablePaths.has(dscPath)) {
+        if (this.disposed || this.isConnected(dscPath) || this.connectPromise || this.isUnavailable(dscPath)) {
             return;
         }
         void this.connect(dscPath).catch(() => undefined);
     }
 
-    private async establishConnection(dscPath: string): Promise<void> {
+    private async establishConnection(dscPath: string, gen: number): Promise<void> {
         const preferred = this.subcommands.get(dscPath);
-        const candidates: ServerSubcommand[] = preferred ? [preferred] : ['server', 'mcp'];
+        const candidates: ServerSubcommand[] = preferred
+            ? [preferred, preferred === 'server' ? 'mcp' : 'server']
+            : ['server', 'mcp'];
         let lastError: unknown;
 
         for (const subcommand of candidates) {
+            if (this.disposed || gen !== this.generation) {
+                throw new Error('DSC server connection cancelled');
+            }
             try {
-                await this.connectWithSubcommand(dscPath, subcommand);
+                await this.connectWithSubcommand(dscPath, subcommand, gen);
                 this.subcommands.set(dscPath, subcommand);
-                this.unavailablePaths.delete(dscPath);
+                this.unavailableUntil.delete(dscPath);
+                this.connectedPath = dscPath;
+                this.activeSubcommand = subcommand;
                 this.touchIdleTimer();
-                if (!this.disposed) {
+                if (!this.disposed && gen === this.generation) {
                     this.emitConnected();
                 }
                 return;
@@ -226,12 +383,17 @@ export class DscMcpBridge {
             }
         }
 
-        this.connectedPath = undefined;
-        this.unavailablePaths.add(dscPath);
+        if (!this.disposed && gen === this.generation) {
+            this.connectedPath = undefined;
+            this.activeSubcommand = undefined;
+            this.unavailableUntil.set(dscPath, Date.now() + UNAVAILABLE_COOLDOWN_MS);
+            const message = lastError instanceof Error ? lastError.message : String(lastError ?? 'unknown error');
+            this.log.info(`Could not start DSC server (${dscPath} via ${candidates.join(', ')}): ${message}`);
+        }
         throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Failed to connect to DSC server'));
     }
 
-    private async connectWithSubcommand(dscPath: string, subcommand: ServerSubcommand): Promise<void> {
+    private async connectWithSubcommand(dscPath: string, subcommand: ServerSubcommand, gen: number): Promise<void> {
         this.log.debug(`Connecting to the DSC server: ${dscPath} ${subcommand}`);
         let transport: Transport;
         if (this.transportFactory) {
@@ -248,29 +410,51 @@ export class DscMcpBridge {
             stdio.stderr?.on('data', (chunk: Buffer) => this.log.trace(chunk.toString('utf-8').trimEnd()));
             transport = stdio;
         }
+        this.pendingTransport = transport;
         const client = new Client({ name: 'vscode-dsc-completion', version: '1.0.0' }, { capabilities: {} });
         try {
             // A dsc without the server exits at once, which fails the handshake immediately; the
             // timeout covers one that starts but never answers.
             await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
         } catch (error) {
+            if (this.pendingTransport === transport) {
+                this.pendingTransport = undefined;
+            }
+            this.intentionalCloses.add(transport);
             await transport.close().catch(() => undefined);
             throw error;
+        }
+        if (this.pendingTransport === transport) {
+            this.pendingTransport = undefined;
+        }
+        if (this.disposed || gen !== this.generation) {
+            this.intentionalCloses.add(transport);
+            await client.close().catch(() => undefined);
+            await transport.close().catch(() => undefined);
+            throw new Error('DSC server connection cancelled');
         }
         const prevOnClose = transport.onclose;
         transport.onclose = () => {
             prevOnClose?.();
+            const intentional = this.intentionalCloses.has(transport);
             if (this.transport === transport) {
+                const sub = this.activeSubcommand ?? subcommand;
                 this.clearIdleTimer();
                 this.client = undefined;
                 this.transport = undefined;
                 this.connectedPath = undefined;
+                this.activeSubcommand = undefined;
+                if (!intentional && !this.disposed) {
+                    this.log.warn(`DSC server (${sub}) exited unexpectedly; future requests will reconnect or use local fallback`);
+                }
             }
         };
         const prevOnError = transport.onerror;
         transport.onerror = error => {
             prevOnError?.(error);
-            this.log.debug(`DSC server transport error: ${error.message}`);
+            if (!this.intentionalCloses.has(transport)) {
+                this.log.debug(`DSC server transport error: ${error.message}`);
+            }
         };
         this.client = client;
         this.transport = transport;
@@ -378,7 +562,15 @@ export class DscMcpBridge {
         const includeAst = options.includeAst ?? false;
         const results = this.getCachedExpressions(dscPath, expressions, { includeTokens, includeAst });
 
-        if (expressions.length === 0 || this.isParseExpressionUnsupported(dscPath) || this.isUnavailable(dscPath)) {
+        if (expressions.length === 0) {
+            return results;
+        }
+        if (this.isParseExpressionUnsupported(dscPath)) {
+            this.logBackend('local', 'parse_expression not supported by installed dsc');
+            return results;
+        }
+        if (this.isUnavailable(dscPath)) {
+            this.logBackend('local', 'dsc server temporarily unavailable');
             return results;
         }
 
@@ -397,7 +589,9 @@ export class DscMcpBridge {
             return results;
         }
 
-        for (const batch of chunkExpressions(missing)) {
+        const batches = chunkExpressions(missing);
+        for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+            const batch = batches[batchIndex];
             if (options.signal?.aborted || !this.isConnected(dscPath)) {
                 break;
             }
@@ -414,7 +608,7 @@ export class DscMcpBridge {
                         },
                     },
                     undefined,
-                    { timeout: CALL_TIMEOUT_MS, signal: options.signal },
+                    { timeout: this.parseTimeoutMs, signal: options.signal },
                 );
                 if ((raw as { isError?: boolean }).isError) {
                     const text = Array.isArray((raw as { content?: unknown[] }).content)
@@ -422,32 +616,44 @@ export class DscMcpBridge {
                         : '';
                     if (/tool not found|unknown tool|method not found/i.test(text)) {
                         this.parseSupport.set(dscPath, 'unsupported');
-                        this.log.debug('DSC server does not support parse_expression; falling back to built-in parser');
+                        this.logBackend('local', 'parse_expression not supported by installed dsc');
                     } else {
-                        this.log.debug(`DSC server parse_expression returned error: ${text}`);
+                        this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) returned tool error: ${text}`);
                     }
                     break;
                 }
 
                 const payload = mcpToolPayload(raw);
                 const inner = isRecord(payload) && 'result' in payload ? payload.result : payload;
-                const list: ExpressionParseResult[] | undefined = isRecord(inner) && Array.isArray(inner.results)
-                    ? inner.results.filter(isParseResult)
-                    : isParseResult(inner)
-                        ? [inner]
-                        : undefined;
+                let rawList: unknown[] | undefined;
+                if (isRecord(inner) && Array.isArray(inner.results)) {
+                    rawList = inner.results;
+                } else if (batch.length === 1 && isRecord(inner)) {
+                    rawList = [inner];
+                }
 
-                if (!list) {
-                    this.log.debug('DSC server parse_expression returned unexpected payload');
+                if (!rawList) {
+                    this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) returned unexpected payload`);
                     break;
                 }
 
                 this.parseSupport.set(dscPath, 'supported');
-                for (let i = 0; i < Math.min(batch.length, list.length); i++) {
+                let accepted = 0;
+                const count = Math.min(batch.length, rawList.length);
+                for (let i = 0; i < count; i++) {
                     const expr = batch[i];
-                    const parsed = list[i];
+                    const parsed = sanitizeParseResult(rawList[i], expr.length, includeTokens, includeAst);
+                    if (!parsed) {
+                        continue;
+                    }
                     this.setCachedExpression(dscPath, expr, parsed, includeTokens, includeAst);
                     results.set(expr, this.parseCache.get(expr)?.result ?? parsed);
+                    accepted++;
+                }
+                if (accepted === batch.length && rawList.length === batch.length) {
+                    this.logBackend('server');
+                } else {
+                    this.log.debug(`DSC server parse_expression batch ${batchIndex + 1}/${batches.length}: ${accepted}/${batch.length} accepted, remaining use local fallback`);
                 }
             } catch (error) {
                 if (options.signal?.aborted) {
@@ -455,9 +661,10 @@ export class DscMcpBridge {
                 }
                 if (isUnsupportedToolError(error)) {
                     this.parseSupport.set(dscPath, 'unsupported');
-                    this.log.debug('DSC server does not support parse_expression; falling back to built-in parser');
+                    this.logBackend('local', 'parse_expression not supported by installed dsc');
                 } else {
-                    this.log.debug(`DSC server parse_expression failed: ${error instanceof Error ? error.message : String(error)}`);
+                    const message = error instanceof Error ? error.message : String(error);
+                    this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) failed: ${message}`);
                 }
                 break;
             }
@@ -467,17 +674,30 @@ export class DscMcpBridge {
     }
 
     async disconnect(): Promise<void> {
+        this.generation++;
         this.clearIdleTimer();
         const client = this.client;
         const transport = this.transport;
+        const pending = this.pendingTransport;
         this.client = undefined;
         this.transport = undefined;
+        this.pendingTransport = undefined;
         this.connectedPath = undefined;
+        this.activeSubcommand = undefined;
+        if (transport) {
+            this.intentionalCloses.add(transport);
+        }
+        if (pending) {
+            this.intentionalCloses.add(pending);
+        }
         if (client) {
             await client.close().catch(() => undefined);
         }
         if (transport) {
             await transport.close().catch(() => undefined);
+        }
+        if (pending && pending !== transport) {
+            await pending.close().catch(() => undefined);
         }
     }
 

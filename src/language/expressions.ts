@@ -65,6 +65,7 @@ export interface ParsedExpression {
 
 const IDENT_START = /[_a-zA-Z]/;
 const IDENT_PART = /[_a-zA-Z0-9]/;
+const MAX_PARSE_DEPTH = 128;
 
 /** Parses an expression string. Offsets in the result are relative to the start of `value`. */
 export function parseExpression(value: string): ParsedExpression {
@@ -131,7 +132,7 @@ export function parseExpression(value: string): ParsedExpression {
         return fail('The string is missing its closing single quote.', start, value.length);
     };
 
-    const parseAccessors = (): boolean => {
+    const parseAccessors = (depth: number): boolean => {
         for (;;) {
             if (value[pos] === '.') {
                 const start = pos;
@@ -154,7 +155,7 @@ export function parseExpression(value: string): ParsedExpression {
                 } else if (/[-0-9]/.test(value[pos] ?? '')) {
                     ok = parseNumber();
                 } else {
-                    ok = parseCall();
+                    ok = parseCall(depth + 1);
                 }
                 if (!ok) {
                     fail('Expected an index: a number, a quoted property name or an expression.', start, pos + 1);
@@ -187,7 +188,7 @@ export function parseExpression(value: string): ParsedExpression {
         return { kind: 'number', text: value.slice(start, pos), start, end: pos };
     };
 
-    const parseArgument = (): ExpressionNode | undefined => {
+    const parseArgument = (depth: number): ExpressionNode | undefined => {
         skipSpace();
         const ch = value[pos];
         if (ch === "'") {
@@ -209,12 +210,15 @@ export function parseExpression(value: string): ParsedExpression {
                     return { kind: 'boolean', text: word[1], start, end: pos };
                 }
             }
-            return parseCall();
+            return parseCall(depth + 1);
         }
         return fail('Expected an argument: a function call, a quoted string, a number or a boolean.');
     };
 
-    function parseCall(): CallNode | undefined {
+    function parseCall(depth: number): CallNode | undefined {
+        if (depth > MAX_PARSE_DEPTH) {
+            return fail(`Expression exceeds maximum nesting depth of ${MAX_PARSE_DEPTH}.`);
+        }
         skipSpace();
         const start = pos;
         const identifier = parseIdentifier();
@@ -234,7 +238,7 @@ export function parseExpression(value: string): ParsedExpression {
             pos++;
         } else {
             for (;;) {
-                const argument = parseArgument();
+                const argument = parseArgument(depth);
                 if (!argument) {
                     return undefined;
                 }
@@ -251,7 +255,7 @@ export function parseExpression(value: string): ParsedExpression {
                 return fail(`Expected ',' or ')' in the arguments of '${identifier.name}'.`);
             }
         }
-        if (!parseAccessors()) {
+        if (!parseAccessors(depth)) {
             return undefined;
         }
         call.end = pos;
@@ -262,7 +266,7 @@ export function parseExpression(value: string): ParsedExpression {
         return { calls, errors };
     }
     pos = 1;
-    const root = parseCall();
+    const root = parseCall(1);
     if (root) {
         skipSpace();
         if (pos >= value.length) {
@@ -667,36 +671,67 @@ export function tokenizeExpression(value: string): ExpressionHighlightToken[] {
     return tokens;
 }
 
+function validOffset(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
 /**
  * Converts a server-parsed {@link ExpressionParseResult} (from `dsc server`'s `parse_expression`)
  * into a {@link ParsedExpression} usable by diagnostics and hover.
  */
 export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
     const calls: CallNode[] = [];
-    const errors: ExpressionError[] = result.errors.map(error => ({
-        message: error.message,
-        start: error.start,
-        end: Math.max(error.end, error.start),
-    }));
+    const errors: ExpressionError[] = Array.isArray(result.errors)
+        ? result.errors
+            .filter(
+                error => !!error
+                    && typeof error === 'object'
+                    && typeof error.message === 'string'
+                    && validOffset(error.start)
+                    && validOffset(error.end),
+            )
+            .map(error => ({
+                message: error.message,
+                start: error.start,
+                end: Math.max(error.end, error.start),
+            }))
+        : [];
 
-    const convert = (node: ServerExpressionNode): ExpressionNode | undefined => {
-        switch (node.kind) {
+    const convert = (node: unknown, depth: number): ExpressionNode | undefined => {
+        if (depth > MAX_PARSE_DEPTH || !node || typeof node !== 'object') {
+            return undefined;
+        }
+        const candidate = node as ServerExpressionNode;
+        if (!validOffset(candidate.start) || !validOffset(candidate.end)) {
+            return undefined;
+        }
+        switch (candidate.kind) {
             case 'call': {
-                const fullName = node.namespace ? `${node.namespace}.${node.name}` : node.name;
+                if (
+                    typeof candidate.name !== 'string'
+                    || !candidate.nameSpan
+                    || !validOffset(candidate.nameSpan.start)
+                    || !validOffset(candidate.nameSpan.end)
+                    || !Array.isArray(candidate.args)
+                ) {
+                    return undefined;
+                }
+                const namespace = typeof candidate.namespace === 'string' && candidate.namespace.length > 0 ? candidate.namespace : undefined;
+                const fullName = namespace ? `${namespace}.${candidate.name}` : candidate.name;
                 const call: CallNode = {
                     kind: 'call',
                     name: fullName,
                     nameRange: {
-                        start: node.namespace ? node.start : node.nameSpan.start,
-                        end: node.nameSpan.end,
+                        start: namespace ? candidate.start : candidate.nameSpan.start,
+                        end: candidate.nameSpan.end,
                     },
                     args: [],
-                    start: node.start,
-                    end: node.end,
+                    start: candidate.start,
+                    end: candidate.end,
                 };
                 calls.push(call);
-                for (const arg of node.args) {
-                    const converted = convert(arg);
+                for (const arg of candidate.args) {
+                    const converted = convert(arg, depth + 1);
                     if (converted) {
                         call.args.push(converted);
                     }
@@ -704,30 +739,38 @@ export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
                 return call;
             }
             case 'memberAccess': {
-                const target = convert(node.target);
+                const target = convert(candidate.target, depth + 1);
                 return target
-                    ? { ...target, end: Math.max(target.end, node.end) }
+                    ? { ...target, end: Math.max(target.end, candidate.end) }
                     : undefined;
             }
             case 'indexAccess': {
-                const target = convert(node.target);
-                convert(node.index);
+                const target = convert(candidate.target, depth + 1);
+                convert(candidate.index, depth + 1);
                 return target
-                    ? { ...target, end: Math.max(target.end, node.end) }
+                    ? { ...target, end: Math.max(target.end, candidate.end) }
                     : undefined;
             }
             case 'string':
-                return { kind: 'string', value: node.value, start: node.start, end: node.end };
+                return typeof candidate.value === 'string'
+                    ? { kind: 'string', value: candidate.value, start: candidate.start, end: candidate.end }
+                    : undefined;
             case 'number':
-                return { kind: 'number', text: String(node.value), start: node.start, end: node.end };
+                return typeof candidate.value === 'number' && Number.isFinite(candidate.value)
+                    ? { kind: 'number', text: String(candidate.value), start: candidate.start, end: candidate.end }
+                    : undefined;
             case 'boolean':
-                return { kind: 'boolean', text: String(node.value), start: node.start, end: node.end };
+                return typeof candidate.value === 'boolean'
+                    ? { kind: 'boolean', text: String(candidate.value), start: candidate.start, end: candidate.end }
+                    : undefined;
             case 'error':
-                return { kind: 'number', text: '', start: node.start, end: node.end };
+                return { kind: 'number', text: '', start: candidate.start, end: candidate.end };
+            default:
+                return undefined;
         }
     };
 
-    const rootNode = result.ast ? convert(result.ast) : undefined;
+    const rootNode = result.ast ? convert(result.ast, 1) : undefined;
     const root = rootNode?.kind === 'call' ? rootNode : undefined;
     return { root, calls, errors };
 }

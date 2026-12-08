@@ -1,7 +1,7 @@
 {
 	"name": "dsc-vscode-completion-provider",
 	"displayName": "Desired State Configuration Completion",
-	"description": "IntelliSense, validation and run commands for Microsoft Desired State Configuration (DSC) configuration documents.",
+	"description": "IntelliSense, expression highlighting, validation and run commands for Microsoft Desired State Configuration (DSC) configuration documents.",
 	"version": "2026.4.0",
 	"publisher": "LibreDsc",
 	"license": "MIT",
@@ -161,12 +161,12 @@
 				"dsc.semanticHighlighting.enabled": {
 					"type": "boolean",
 					"default": true,
-					"markdownDescription": "Highlight DSC expressions (`[...]`) inside configuration documents."
+					"markdownDescription": "Highlight DSC expressions (`[...]`) inside configuration documents. Token colors depend on your active VS Code theme and `editor.semanticHighlighting.enabled`."
 				},
 				"dsc.server.parseExpressions": {
 					"type": "boolean",
 					"default": true,
-					"markdownDescription": "Use the `dsc server` `parse_expression` tool when available for expression syntax highlighting, diagnostics, and hover, falling back to the built-in parser when unavailable."
+					"markdownDescription": "Ask the installed `dsc` command to parse expressions for more accurate highlighting, errors, and hover information. Falls back to the built-in parser when disabled or unavailable."
 				},
 				"dsc.run.traceLevel": {
 					"type": "string",
@@ -192,6 +192,21 @@
 				"id": "dscExpressionPunctuation",
 				"superType": "operator",
 				"description": "Parentheses, index brackets, commas, and dots inside a DSC configuration expression."
+			},
+			{
+				"id": "dscExpressionNamespace",
+				"superType": "namespace",
+				"description": "Namespace prefix of a user-defined function inside a DSC configuration expression."
+			},
+			{
+				"id": "dscExpressionFunction",
+				"superType": "function",
+				"description": "Function name inside a DSC configuration expression."
+			},
+			{
+				"id": "dscExpressionProperty",
+				"superType": "property",
+				"description": "Member access property name inside a DSC configuration expression."
 			}
 		],
 		"semanticTokenScopes": [
@@ -211,20 +226,20 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"namespace": [
+					"dscExpressionNamespace": [
 						"entity.name.namespace",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"function": [
+					"dscExpressionFunction": [
 						"entity.name.function",
 						"support.function",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"property": [
+					"dscExpressionProperty": [
 						"variable.other.property",
 						"meta.embedded",
 						"meta.template.expression",
@@ -248,20 +263,20 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"namespace": [
+					"dscExpressionNamespace": [
 						"entity.name.namespace",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"function": [
+					"dscExpressionFunction": [
 						"entity.name.function",
 						"support.function",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"property": [
+					"dscExpressionProperty": [
 						"variable.other.property",
 						"meta.embedded",
 						"meta.template.expression",
@@ -285,20 +300,20 @@
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"namespace": [
+					"dscExpressionNamespace": [
 						"entity.name.namespace",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"function": [
+					"dscExpressionFunction": [
 						"entity.name.function",
 						"support.function",
 						"meta.embedded",
 						"meta.template.expression",
 						"meta.embedded.expression"
 					],
-					"property": [
+					"dscExpressionProperty": [
 						"variable.other.property",
 						"meta.embedded",
 						"meta.template.expression",

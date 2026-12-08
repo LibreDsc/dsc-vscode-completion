@@ -9,12 +9,12 @@ import { isScalar, ParsedDocument, valueOffsetMapper, walk } from './yamlDoc';
 export const SEMANTIC_TOKEN_TYPES = [
     'dscExpressionBracket',
     'dscExpressionPunctuation',
-    'namespace',
+    'dscExpressionNamespace',
     'type',
-    'function',
+    'dscExpressionFunction',
     'parameter',
     'variable',
-    'property',
+    'dscExpressionProperty',
     'string',
     'number',
     'keyword',
@@ -135,8 +135,22 @@ export function getSemanticTokens(
             return;
         }
         const tokens = serverResult?.tokens ?? tokenizeExpression(value);
+        if (!Array.isArray(tokens)) {
+            return;
+        }
 
         for (const token of tokens) {
+            if (
+                !token
+                || typeof token !== 'object'
+                || !Number.isInteger(token.start)
+                || !Number.isInteger(token.end)
+                || token.start < 0
+                || token.end <= token.start
+                || token.end > value.length
+            ) {
+                continue;
+            }
             switch (token.kind) {
                 case 'bracket':
                     pushValueSpan(token.start, token.end, token.outer ? 'dscExpressionBracket' : 'dscExpressionPunctuation');
@@ -149,16 +163,16 @@ export function getSemanticTokens(
                     pushValueSpan(token.start, token.end, 'dscExpressionPunctuation');
                     break;
                 case 'namespace':
-                    pushValueSpan(token.start, token.end, 'namespace');
+                    pushValueSpan(token.start, token.end, 'dscExpressionNamespace');
                     break;
                 case 'function': {
-                    const name = token.callName ?? value.slice(token.start, token.end);
+                    const name = typeof token.callName === 'string' ? token.callName : value.slice(token.start, token.end);
                     const isBuiltin = builtinNames.has(name) && !userNames.has(name);
-                    pushValueSpan(token.start, token.end, 'function', isBuiltin ? ['defaultLibrary'] : []);
+                    pushValueSpan(token.start, token.end, 'dscExpressionFunction', isBuiltin ? ['defaultLibrary'] : []);
                     break;
                 }
                 case 'property':
-                    pushValueSpan(token.start, token.end, 'property');
+                    pushValueSpan(token.start, token.end, 'dscExpressionProperty');
                     break;
                 case 'number':
                     pushValueSpan(token.start, token.end, 'number');
@@ -167,7 +181,10 @@ export function getSemanticTokens(
                     pushValueSpan(token.start, token.end, 'keyword');
                     break;
                 case 'string': {
-                    const role = referenceRole(token.callName, token.argIndex);
+                    const role = referenceRole(
+                        typeof token.callName === 'string' ? token.callName : undefined,
+                        typeof token.argIndex === 'number' && Number.isInteger(token.argIndex) ? token.argIndex : undefined,
+                    );
                     if (role) {
                         const closed = token.end - token.start >= 2 && value[token.end - 1] === "'";
                         const innerStart = token.start + 1;

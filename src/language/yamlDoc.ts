@@ -16,8 +16,70 @@ export interface ParsedDocument {
     isJson: boolean;
 }
 
+/**
+ * Masks `//` and `/* ... * /` comments in JSONC with spaces while preserving line endings and
+ * character offsets so the YAML parser never merges leading comments into mapping keys.
+ */
+function maskJsoncComments(text: string): string {
+    let out = '';
+    let i = 0;
+    let inString = false;
+    let lastFlush = 0;
+
+    while (i < text.length) {
+        const ch = text[i];
+        if (inString) {
+            if (ch === '\\') {
+                i += 2;
+                continue;
+            }
+            if (ch === '"') {
+                inString = false;
+            }
+            i++;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            i++;
+            continue;
+        }
+        if (ch === '/' && text[i + 1] === '/') {
+            out += text.slice(lastFlush, i);
+            const start = i;
+            i += 2;
+            while (i < text.length && text[i] !== '\n' && text[i] !== '\r') {
+                i++;
+            }
+            out += ' '.repeat(i - start);
+            lastFlush = i;
+            continue;
+        }
+        if (ch === '/' && text[i + 1] === '*') {
+            out += text.slice(lastFlush, i);
+            i += 2;
+            out += '  ';
+            while (i < text.length) {
+                if (text[i] === '*' && text[i + 1] === '/') {
+                    out += '  ';
+                    i += 2;
+                    break;
+                }
+                out += text[i] === '\r' || text[i] === '\n' ? text[i] : ' ';
+                i++;
+            }
+            lastFlush = i;
+            continue;
+        }
+        i++;
+    }
+
+    return lastFlush === 0 ? text : out + text.slice(lastFlush);
+}
+
 export function parse(text: string, isJson = false): ParsedDocument {
-    const doc = parseDocument(text, {
+    const source = isJson ? maskJsoncComments(text) : text;
+    const doc = parseDocument(source, {
         keepSourceTokens: false,
         prettyErrors: false,
         strict: false,
@@ -222,123 +284,131 @@ export function valueOffsetMapper(parsed: ParsedDocument, scalar: Scalar): ((val
     const offsets: number[] = [];
 
     if (scalar.type === Scalar.QUOTE_DOUBLE || (parsed.isJson && raw.startsWith('"'))) {
-        if (raw.length < 2 || raw[0] !== '"' || raw[raw.length - 1] !== '"') {
+        if (raw.length < 1 || raw[0] !== '"') {
             return undefined;
         }
-        let i = 1;
-        const limit = raw.length - 1;
-        let lastNonSpace = 0;
-        while (i < limit) {
-            const ch = raw[i];
-            if (ch === '\r' || ch === '\n') {
-                offsets.length = lastNonSpace;
-                let newlines = 0;
-                while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
-                    if (raw[i] === '\r') {
-                        newlines++;
-                        if (raw[i + 1] === '\n') {
+        if (raw.length === 1) {
+            offsets.push(range.start + 1);
+        } else {
+            let i = 1;
+            const limit = raw.length - 1;
+            let lastNonSpace = 0;
+            while (i < limit) {
+                const ch = raw[i];
+                if (ch === '\r' || ch === '\n') {
+                    offsets.length = lastNonSpace;
+                    let newlines = 0;
+                    while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
+                        if (raw[i] === '\r') {
+                            newlines++;
+                            if (raw[i + 1] === '\n') {
+                                i++;
+                            }
+                            i++;
+                        } else if (raw[i] === '\n') {
+                            newlines++;
+                            i++;
+                        } else {
                             i++;
                         }
-                        i++;
-                    } else if (raw[i] === '\n') {
-                        newlines++;
-                        i++;
-                    } else {
-                        i++;
                     }
-                }
-                if (newlines === 1) {
-                    offsets.push(range.start + i);
-                } else {
-                    for (let n = 1; n < newlines; n++) {
+                    if (newlines === 1) {
                         offsets.push(range.start + i);
+                    } else {
+                        for (let n = 1; n < newlines; n++) {
+                            offsets.push(range.start + i);
+                        }
                     }
+                    lastNonSpace = offsets.length;
+                    continue;
                 }
-                lastNonSpace = offsets.length;
-                continue;
-            }
-            if (ch === '\\') {
-                const next = raw[i + 1];
-                if (next === '\r' || next === '\n') {
-                    i += 2;
-                    if (next === '\r' && raw[i] === '\n') {
-                        i++;
+                if (ch === '\\') {
+                    const next = raw[i + 1];
+                    if (next === '\r' || next === '\n') {
+                        i += 2;
+                        if (next === '\r' && raw[i] === '\n') {
+                            i++;
+                        }
+                        while (i < limit && (raw[i] === ' ' || raw[i] === '\t')) {
+                            i++;
+                        }
+                        lastNonSpace = offsets.length;
+                        continue;
                     }
-                    while (i < limit && (raw[i] === ' ' || raw[i] === '\t')) {
-                        i++;
+                    offsets.push(range.start + i);
+                    if (next === 'U') {
+                        const cp = parseInt(raw.slice(i + 2, i + 10), 16);
+                        if (cp > 0xffff) {
+                            offsets.push(range.start + i);
+                        }
+                        i += 10;
+                    } else {
+                        i += next === 'x' ? 4 : next === 'u' ? 6 : 2;
                     }
                     lastNonSpace = offsets.length;
                     continue;
                 }
                 offsets.push(range.start + i);
-                if (next === 'U') {
-                    const cp = parseInt(raw.slice(i + 2, i + 10), 16);
-                    if (cp > 0xffff) {
-                        offsets.push(range.start + i);
-                    }
-                    i += 10;
-                } else {
-                    i += next === 'x' ? 4 : next === 'u' ? 6 : 2;
+                i++;
+                if (ch !== ' ' && ch !== '\t') {
+                    lastNonSpace = offsets.length;
                 }
-                lastNonSpace = offsets.length;
-                continue;
             }
-            offsets.push(range.start + i);
-            i++;
-            if (ch !== ' ' && ch !== '\t') {
-                lastNonSpace = offsets.length;
-            }
+            offsets.push(range.start + raw.length - 1);
         }
-        offsets.push(range.start + raw.length - 1);
     } else if (scalar.type === Scalar.QUOTE_SINGLE) {
-        if (raw.length < 2 || raw[0] !== "'" || raw[raw.length - 1] !== "'") {
+        if (raw.length < 1 || raw[0] !== "'") {
             return undefined;
         }
-        let i = 1;
-        const limit = raw.length - 1;
-        let lastNonSpace = 0;
-        while (i < limit) {
-            const ch = raw[i];
-            if (ch === '\r' || ch === '\n') {
-                offsets.length = lastNonSpace;
-                let newlines = 0;
-                while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
-                    if (raw[i] === '\r') {
-                        newlines++;
-                        if (raw[i + 1] === '\n') {
+        if (raw.length === 1) {
+            offsets.push(range.start + 1);
+        } else {
+            let i = 1;
+            const limit = raw.length - 1;
+            let lastNonSpace = 0;
+            while (i < limit) {
+                const ch = raw[i];
+                if (ch === '\r' || ch === '\n') {
+                    offsets.length = lastNonSpace;
+                    let newlines = 0;
+                    while (i < limit && (raw[i] === '\r' || raw[i] === '\n' || raw[i] === ' ' || raw[i] === '\t')) {
+                        if (raw[i] === '\r') {
+                            newlines++;
+                            if (raw[i + 1] === '\n') {
+                                i++;
+                            }
+                            i++;
+                        } else if (raw[i] === '\n') {
+                            newlines++;
+                            i++;
+                        } else {
                             i++;
                         }
-                        i++;
-                    } else if (raw[i] === '\n') {
-                        newlines++;
-                        i++;
-                    } else {
-                        i++;
                     }
-                }
-                if (newlines === 1) {
-                    offsets.push(range.start + i);
-                } else {
-                    for (let n = 1; n < newlines; n++) {
+                    if (newlines === 1) {
                         offsets.push(range.start + i);
+                    } else {
+                        for (let n = 1; n < newlines; n++) {
+                            offsets.push(range.start + i);
+                        }
                     }
+                    lastNonSpace = offsets.length;
+                    continue;
                 }
-                lastNonSpace = offsets.length;
-                continue;
-            }
-            if (ch === "'" && raw[i + 1] === "'") {
+                if (ch === "'" && raw[i + 1] === "'") {
+                    offsets.push(range.start + i);
+                    i += 2;
+                    lastNonSpace = offsets.length;
+                    continue;
+                }
                 offsets.push(range.start + i);
-                i += 2;
-                lastNonSpace = offsets.length;
-                continue;
+                i++;
+                if (ch !== ' ' && ch !== '\t') {
+                    lastNonSpace = offsets.length;
+                }
             }
-            offsets.push(range.start + i);
-            i++;
-            if (ch !== ' ' && ch !== '\t') {
-                lastNonSpace = offsets.length;
-            }
+            offsets.push(range.start + raw.length - 1);
         }
-        offsets.push(range.start + raw.length - 1);
     } else if (scalar.type === Scalar.PLAIN || scalar.type === undefined) {
         let i = 0;
         let lastNonSpace = 0;
@@ -413,10 +483,7 @@ export function valueOffsetMapper(parsed: ParsedDocument, scalar: Scalar): ((val
             return undefined;
         }
 
-        const isLineEmpty = (li: number): boolean => {
-            const lineStr = raw.slice(lines[li].start, lines[li].end);
-            return lineStr.length <= indent || !/[^ ]/.test(lineStr.slice(indent));
-        };
+        const isLineEmpty = (li: number): boolean => raw.slice(lines[li].start, lines[li].end).length <= indent;
         let lastNonEmpty = lines.length - 1;
         while (lastNonEmpty >= 0 && isLineEmpty(lastNonEmpty)) {
             lastNonEmpty--;

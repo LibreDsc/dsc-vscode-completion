@@ -17,7 +17,7 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Hover**: Documentation for properties, resource types, functions, parameters and variables
 - **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
-- **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files
+- **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files (including JSON with comments when opened in JSONC mode)
 
 ## About
 
@@ -30,7 +30,7 @@ This extension is an **experimental project** created to enhance the DSC authori
 Behind the scenes, the extension:
 
 1. **Discovers resources**: Runs `dsc resource list` to find the resources on your system, then asks each adapter for the resources it provides
-2. **Reads schemas**: Takes the JSON schema from the resource manifest when it is embedded, and asks `dsc` for the rest, through its MCP server (`dsc mcp`) when available and `dsc resource schema` otherwise
+2. **Reads schemas and parses expressions**: Takes the JSON schema from the resource manifest when it is embedded, and asks `dsc` for the rest via `dsc server` (on DSC 3.3+, falling back to `dsc mcp` on 3.2.x or `dsc resource schema` when unavailable). When supported by the installed `dsc`, `dsc server` also parses configuration expressions for highlighting, validation, and hover, automatically falling back to the built-in parser when unsupported or unavailable
 3. **Asks dsc about itself**: Uses `dsc function list` and `dsc schema` for the expression functions and the configuration document schema of the installed version, with bundled fallbacks for older versions
 4. **Caches the result**: Stores what it found locally for fast activation (`%LocalAppData%\dsc\vscode-completion-cache.json` on Windows, `~/.dsc/vscode-completion-cache.json` on Linux and macOS)
 5. **Stays up to date**: Refreshes in the background when the first configuration document is opened, and again when a resource manifest is added, changed or removed. Adapters are slow to answer, so they are asked again once a day or when you run `DSC: Refresh Resources`
@@ -69,8 +69,8 @@ An unsaved document is passed to `dsc` as it is on screen. If the document decla
 | `dsc.discovery.useMcp`           | `true`  | Use the MCP server built into `dsc` to read resource schemas in bulk.                                                                            |
 | `dsc.validation.enabled`         | `true`  | Report problems in configuration documents.                                                                                                      |
 | `dsc.codeLens.enabled`           | `true`  | Show the run commands above configuration documents and resource instances.                                                                      |
-| `dsc.semanticHighlighting.enabled` | `true` | Highlight DSC expressions (`[...]`) inside configuration documents.                                                                            |
-| `dsc.server.parseExpressions`      | `true` | Use `dsc server`'s `parse_expression` tool when available for expression highlighting, diagnostics, and hover, falling back to the built-in parser. |
+| `dsc.semanticHighlighting.enabled` | `true` | Highlight DSC expressions (`[...]`) inside configuration documents. Token colors depend on your active VS Code theme and `editor.semanticHighlighting.enabled`. |
+| `dsc.server.parseExpressions`      | `true` | Ask the installed `dsc` command to parse expressions for more accurate highlighting, errors, and hover information. Falls back to the built-in parser when disabled or unavailable. |
 | `dsc.run.traceLevel`             | `warn`  | Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel.                           |
 
 ## Requirements
@@ -116,6 +116,7 @@ The log will show:
 - **Extension not doing anything**: Ensure the file name ends with `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` or `.dsc.config.json`
 - **DSC not found**: Check that DSC is properly installed and available in your PATH by running `dsc --version` in a terminal, or set `dsc.path`
 - **Problems reported twice**: If another extension validates the same file against the `$schema` of the document, you can turn this extension's validation off with `dsc.validation.enabled`
+- **Expressions appear as plain strings**: Ensure `dsc.semanticHighlighting.enabled` is `true` and VS Code's `editor.semanticHighlighting.enabled` is not `false`. Exact token colors depend on your active theme (`Dark+`/`Dark Modern` and `Light+`/`Light Modern` differentiate more semantic token types than minimal themes)
 
 ## Development
 

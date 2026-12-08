@@ -86,6 +86,13 @@ describe('Expressions', () => {
             assert.strictEqual(parseExpression("[concat('a', 'b')] trailing").errors.length, 1);
             assert.strictEqual(parseExpression("[concat('a', 'b)]").errors.length, 1);
         });
+
+        it('rejects expressions exceeding maximum nesting depth without throwing', () => {
+            const deep = '[' + 'f('.repeat(200) + '1' + ')'.repeat(200) + ']';
+            const parsed = parseExpression(deep);
+            assert.strictEqual(parsed.errors.length, 1);
+            assert.match(parsed.errors[0].message, /maximum nesting depth/);
+        });
     });
 
     describe('tokenAt', () => {
@@ -293,6 +300,19 @@ describe('Expressions', () => {
             assert.strictEqual(converted.root?.args.length, 2);
             assert.deepStrictEqual(converted.calls.map(call => call.name), ['Contoso.greet', 'variables']);
             assert.deepStrictEqual(converted.errors, [{ message: 'Test error', start: 53, end: 54 }]);
+        });
+
+        it('ignores malformed server AST nodes without throwing', () => {
+            const malformed = {
+                isExpression: true,
+                valid: false,
+                ast: { kind: 'call', name: 'bad', nameSpan: null, args: null, start: 1, end: 5 },
+                errors: [null, { message: 123, start: -1, end: 2 }],
+            } as unknown as ExpressionParseResult;
+            const converted = fromServerAst(malformed);
+            assert.strictEqual(converted.root, undefined);
+            assert.deepStrictEqual(converted.calls, []);
+            assert.deepStrictEqual(converted.errors, []);
         });
     });
 

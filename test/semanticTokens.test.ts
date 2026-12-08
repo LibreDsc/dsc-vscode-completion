@@ -60,16 +60,16 @@ describe('Semantic tokens', () => {
         const tokens = collect(text).map(t => [t.text, t.type, ...t.modifiers]);
         assert.deepStrictEqual(tokens, [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function', 'defaultLibrary'],
+            ['concat', 'dscExpressionFunction', 'defaultLibrary'],
             ['(', 'dscExpressionPunctuation'],
-            ['parameters', 'function', 'defaultLibrary'],
+            ['parameters', 'dscExpressionFunction', 'defaultLibrary'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['prefix', 'parameter'],
             ["'", 'string'],
             [')', 'dscExpressionPunctuation'],
             [',', 'dscExpressionPunctuation'],
-            ['variables', 'function', 'defaultLibrary'],
+            ['variables', 'dscExpressionFunction', 'defaultLibrary'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['region', 'variable'],
@@ -89,9 +89,9 @@ describe('Semantic tokens', () => {
         const tokens = collect(text).map(t => [t.text, t.type]);
         assert.deepStrictEqual(tokens, [
             ['[', 'dscExpressionBracket'],
-            ['reference', 'function'],
+            ['reference', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
-            ['resourceId', 'function'],
+            ['resourceId', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['Microsoft.Windows/Registry', 'type'],
@@ -103,7 +103,7 @@ describe('Semantic tokens', () => {
             [')', 'dscExpressionPunctuation'],
             [')', 'dscExpressionPunctuation'],
             ['.', 'dscExpressionPunctuation'],
-            ['actualState', 'property'],
+            ['actualState', 'dscExpressionProperty'],
             ['[', 'dscExpressionPunctuation'],
             ['0', 'number'],
             [']', 'dscExpressionPunctuation'],
@@ -116,11 +116,11 @@ describe('Semantic tokens', () => {
         const tokens = collect(text).map(t => [t.text, t.type]);
         assert.deepStrictEqual(tokens, [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function'],
+            ['concat', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["''it''''s''", 'string'],
             [',', 'dscExpressionPunctuation'],
-            ['parameters', 'function'],
+            ['parameters', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["''", 'string'],
             ['prefix', 'parameter'],
@@ -153,9 +153,9 @@ resources:
         const call = rendered.slice(-7);
         assert.deepStrictEqual(call.map(t => [t.text, t.type, ...t.modifiers]), [
             ['[', 'dscExpressionBracket'],
-            ['Contoso', 'namespace'],
+            ['Contoso', 'dscExpressionNamespace'],
             ['.', 'dscExpressionPunctuation'],
-            ['greet', 'function'],
+            ['greet', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'world'", 'string'],
             [')', 'dscExpressionPunctuation'],
@@ -163,7 +163,7 @@ resources:
         ].slice(-7));
         const nsToken = rendered.find(t => t.text === 'Contoso');
         const fnToken = rendered.find(t => t.text === 'greet');
-        assert.strictEqual(nsToken?.type, 'namespace');
+        assert.strictEqual(nsToken?.type, 'dscExpressionNamespace');
         assert.deepStrictEqual(fnToken?.modifiers, []);
     });
 
@@ -183,11 +183,11 @@ resources:
         const rendered = collect(text, true);
         assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function'],
+            ['concat', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ['\'say \\"hi\\"\'', 'string'],
             [',', 'dscExpressionPunctuation'],
-            ['parameters', 'function'],
+            ['parameters', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['x', 'parameter'],
@@ -203,9 +203,9 @@ resources:
         const blockTokens = collect(block);
         assert.deepStrictEqual(blockTokens.map(t => [t.line, t.text, t.type]), [
             [6, '[', 'dscExpressionBracket'],
-            [6, 'concat', 'function'],
+            [6, 'concat', 'dscExpressionFunction'],
             [6, '(', 'dscExpressionPunctuation'],
-            [7, 'parameters', 'function'],
+            [7, 'parameters', 'dscExpressionFunction'],
             [7, '(', 'dscExpressionPunctuation'],
             [7, "'", 'string'],
             [7, 'first', 'parameter'],
@@ -222,7 +222,7 @@ resources:
         const quotedTokens = collect(quoted);
         assert.deepStrictEqual(quotedTokens.map(t => [t.line, t.text, t.type]), [
             [5, '[', 'dscExpressionBracket'],
-            [5, 'concat', 'function'],
+            [5, 'concat', 'dscExpressionFunction'],
             [5, '(', 'dscExpressionPunctuation'],
             [6, "'a'", 'string'],
             [6, ',', 'dscExpressionPunctuation'],
@@ -235,7 +235,7 @@ resources:
         const singleQuotedTokens = collect(singleQuoted);
         assert.deepStrictEqual(singleQuotedTokens.map(t => [t.line, t.text, t.type]), [
             [5, '[', 'dscExpressionBracket'],
-            [5, 'concat', 'function'],
+            [5, 'concat', 'dscExpressionFunction'],
             [5, '(', 'dscExpressionPunctuation'],
             [6, "''a''", 'string'],
             [6, ',', 'dscExpressionPunctuation'],
@@ -248,7 +248,7 @@ resources:
         const foldedTokens = collect(folded);
         assert.deepStrictEqual(foldedTokens.map(t => [t.text, t.type]), [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function'],
+            ['concat', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'a'", 'string'],
             [',', 'dscExpressionPunctuation'],
@@ -277,9 +277,9 @@ resources:
         const rendered = collect(text);
         assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function'],
+            ['concat', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
-            ['parameters', 'function'],
+            ['parameters', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['pre', 'parameter'],
@@ -291,7 +291,7 @@ resources:
         const rendered = collect(text);
         assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
             ['[', 'dscExpressionBracket'],
-            ['add', 'function'],
+            ['add', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ['1', 'number'],
             ['+', 'dscExpressionPunctuation'],
@@ -341,11 +341,11 @@ resources:
         const rendered = collect(text, false, serverMap);
         assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
             ['[', 'dscExpressionBracket'],
-            ['concat', 'function'],
+            ['concat', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'é😀'", 'string'],
             [',', 'dscExpressionPunctuation'],
-            ['parameters', 'function'],
+            ['parameters', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['prefix', 'parameter'],
@@ -356,11 +356,77 @@ resources:
             [')', 'dscExpressionPunctuation'],
             [']', 'dscExpressionBracket'],
             ['[', 'dscExpressionBracket'],
-            ['variables', 'function'],
+            ['variables', 'dscExpressionFunction'],
             ['(', 'dscExpressionPunctuation'],
             ["'", 'string'],
             ['region', 'variable'],
             ["'", 'string'],
+            [')', 'dscExpressionPunctuation'],
+            [']', 'dscExpressionBracket'],
+        ]);
+    });
+
+    it('highlights block scalars with trailing extra whitespace beyond base indent', () => {
+        const text = `${HEAD}|\n        [concat('a', 'b')]\n          \n`;
+        const rendered = collect(text);
+        assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['concat', 'dscExpressionFunction'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'a'", 'string'],
+            [',', 'dscExpressionPunctuation'],
+            ["'b'", 'string'],
+            [')', 'dscExpressionPunctuation'],
+            [']', 'dscExpressionBracket'],
+        ]);
+    });
+
+    it('keeps highlighting while an outer YAML quote is unclosed', () => {
+        const doubleUnclosed = `${HEAD}"[concat('a'`;
+        assert.deepStrictEqual(collect(doubleUnclosed).map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['concat', 'dscExpressionFunction'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'a", 'string'],
+        ]);
+
+        const singleUnclosed = `${HEAD}'[concat(''a''`;
+        assert.deepStrictEqual(collect(singleUnclosed).map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['concat', 'dscExpressionFunction'],
+            ['(', 'dscExpressionPunctuation'],
+            ["''a'", 'string'],
+        ]);
+    });
+
+    it('highlights expressions in JSONC with line and block comments before keys', () => {
+        const text = `{
+  // Top-level comment
+  /* Block comment */
+  "resources": [
+    {
+      "name": "a",
+      "type": "Microsoft.DSC.Debug/Echo",
+      "properties": {
+        // Property comment with "quotes"
+        "output": "[concat('a', parameters('x'))]"
+      }
+    }
+  ]
+}`;
+        const rendered = collect(text, true);
+        assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['concat', 'dscExpressionFunction'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'a'", 'string'],
+            [',', 'dscExpressionPunctuation'],
+            ['parameters', 'dscExpressionFunction'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'", 'string'],
+            ['x', 'parameter'],
+            ["'", 'string'],
+            [')', 'dscExpressionPunctuation'],
             [')', 'dscExpressionPunctuation'],
             [']', 'dscExpressionBracket'],
         ]);

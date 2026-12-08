@@ -14,18 +14,30 @@ interface FakeServerOptions {
     failServer?: boolean;
     failMcp?: boolean;
     supportParseExpression?: boolean;
+    handshakeDelayMs?: number;
+    parseDelayMs?: number;
+    customParsePayload?: (args: Record<string, unknown>) => unknown;
     onCall?: (name: string, args: Record<string, unknown>) => void;
+    onClose?: (subcommand: ServerSubcommand) => void;
 }
 
 function createFakeTransport(options: FakeServerOptions = {}): {
     subcommandsTried: ServerSubcommand[];
+    closedCount: () => number;
     factory: (dscPath: string, subcommand: ServerSubcommand) => Transport;
 } {
     const subcommandsTried: ServerSubcommand[] = [];
+    let closed = 0;
 
     const factory = (_dscPath: string, subcommand: ServerSubcommand): Transport => {
         subcommandsTried.push(subcommand);
         const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const prevClose = serverTransport.onclose;
+        serverTransport.onclose = () => {
+            closed++;
+            options.onClose?.(subcommand);
+            prevClose?.();
+        };
 
         serverTransport.onmessage = message => {
             if (!('method' in message) || !('id' in message)) {
@@ -33,19 +45,26 @@ function createFakeTransport(options: FakeServerOptions = {}): {
             }
             const id = message.id;
             if (message.method === 'initialize') {
-                if ((subcommand === 'server' && options.failServer) || (subcommand === 'mcp' && options.failMcp)) {
-                    void serverTransport.close();
-                    return;
+                const replyInit = () => {
+                    if ((subcommand === 'server' && options.failServer) || (subcommand === 'mcp' && options.failMcp)) {
+                        void serverTransport.close();
+                        return;
+                    }
+                    void serverTransport.send({
+                        jsonrpc: '2.0',
+                        id,
+                        result: {
+                            protocolVersion: '2024-11-05',
+                            capabilities: { tools: {} },
+                            serverInfo: { name: 'fake-dsc', version: '3.5.0' },
+                        },
+                    });
+                };
+                if (options.handshakeDelayMs) {
+                    setTimeout(replyInit, options.handshakeDelayMs);
+                } else {
+                    replyInit();
                 }
-                void serverTransport.send({
-                    jsonrpc: '2.0',
-                    id,
-                    result: {
-                        protocolVersion: '2024-11-05',
-                        capabilities: { tools: {} },
-                        serverInfo: { name: 'fake-dsc', version: '3.5.0' },
-                    },
-                });
                 return;
             }
             if (message.method === 'tools/call') {
@@ -70,40 +89,58 @@ function createFakeTransport(options: FakeServerOptions = {}): {
                 }
 
                 if (name === 'parse_expression') {
-                    if (options.supportParseExpression === false) {
+                    const replyParse = () => {
+                        if (options.supportParseExpression === false) {
+                            void serverTransport.send({
+                                jsonrpc: '2.0',
+                                id,
+                                error: { code: -32602, message: 'tool not found' },
+                            });
+                            return;
+                        }
+                        if (options.customParsePayload) {
+                            void serverTransport.send({
+                                jsonrpc: '2.0',
+                                id,
+                                result: {
+                                    isError: false,
+                                    structuredContent: { result: options.customParsePayload(args) },
+                                },
+                            });
+                            return;
+                        }
+                        const input = Array.isArray(args.expression) ? (args.expression as string[]) : [String(args.expression ?? '')];
+                        const includeTokens = args.includeTokens !== false;
+                        const includeAst = args.includeAst === true;
+                        const results: ExpressionParseResult[] = input.map(expr => {
+                            const isExpr = expr.startsWith('[') && !expr.startsWith('[[');
+                            return {
+                                isExpression: isExpr,
+                                valid: true,
+                                tokens: includeTokens
+                                    ? (isExpr ? [{ kind: 'bracket', outer: true, start: 0, end: 1 }] : [])
+                                    : undefined,
+                                ast: includeAst
+                                    ? (isExpr ? { kind: 'call', namespace: null, name: 'utcNow', nameSpan: { start: 1, end: 7 }, args: [], start: 1, end: 9 } : null)
+                                    : undefined,
+                                errors: [],
+                            };
+                        });
+                        const resultValue = Array.isArray(args.expression) ? { results } : results[0];
                         void serverTransport.send({
                             jsonrpc: '2.0',
                             id,
-                            error: { code: -32602, message: 'tool not found' },
+                            result: {
+                                isError: false,
+                                structuredContent: { result: resultValue },
+                            },
                         });
-                        return;
+                    };
+                    if (options.parseDelayMs) {
+                        setTimeout(replyParse, options.parseDelayMs);
+                    } else {
+                        replyParse();
                     }
-                    const input = Array.isArray(args.expression) ? (args.expression as string[]) : [String(args.expression ?? '')];
-                    const includeTokens = args.includeTokens !== false;
-                    const includeAst = args.includeAst === true;
-                    const results: ExpressionParseResult[] = input.map(expr => {
-                        const isExpr = expr.startsWith('[') && !expr.startsWith('[[');
-                        return {
-                            isExpression: isExpr,
-                            valid: true,
-                            tokens: includeTokens
-                                ? (isExpr ? [{ kind: 'bracket', outer: true, start: 0, end: 1 }] : [])
-                                : undefined,
-                            ast: includeAst
-                                ? (isExpr ? { kind: 'call', namespace: null, name: 'utcNow', nameSpan: { start: 1, end: 7 }, args: [], start: 1, end: 9 } : null)
-                                : undefined,
-                            errors: [],
-                        };
-                    });
-                    const resultValue = Array.isArray(args.expression) ? { results } : results[0];
-                    void serverTransport.send({
-                        jsonrpc: '2.0',
-                        id,
-                        result: {
-                            isError: false,
-                            structuredContent: { result: resultValue },
-                        },
-                    });
                     return;
                 }
             }
@@ -113,7 +150,7 @@ function createFakeTransport(options: FakeServerOptions = {}): {
         return clientTransport;
     };
 
-    return { subcommandsTried, factory };
+    return { subcommandsTried, closedCount: () => closed, factory };
 }
 
 describe('DscMcpBridge', () => {
@@ -242,6 +279,100 @@ describe('DscMcpBridge', () => {
             assert.strictEqual(miss.size, 0);
             await reconnected;
             assert.strictEqual(bridge.isConnected('/fake/dsc'), true);
+        } finally {
+            await bridge.dispose();
+        }
+    });
+
+    it('closes pending handshakes if disposed mid-connect', async () => {
+        const fake = createFakeTransport({ handshakeDelayMs: 60 });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory);
+        const pending = bridge.connect('/fake/dsc');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        await bridge.dispose();
+        await assert.rejects(pending, /disposed|cancelled/i);
+        await new Promise(resolve => setTimeout(resolve, 80));
+        assert.strictEqual(bridge.isConnected('/fake/dsc'), false);
+        assert.ok(fake.closedCount() >= 1);
+    });
+
+    it('switches to `server` when cached `mcp` fails after an in-place DSC upgrade', async () => {
+        let upgraded = false;
+        const fake = createFakeTransport({
+            get failServer() {
+                return !upgraded;
+            },
+            get failMcp() {
+                return upgraded;
+            },
+        });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory);
+        try {
+            await bridge.connect('/fake/dsc');
+            assert.deepStrictEqual(fake.subcommandsTried, ['server', 'mcp']);
+            await bridge.disconnect();
+
+            upgraded = true;
+            await bridge.connect('/fake/dsc');
+            assert.deepStrictEqual(fake.subcommandsTried, ['server', 'mcp', 'mcp', 'server']);
+            assert.strictEqual(bridge.isConnected('/fake/dsc'), true);
+        } finally {
+            await bridge.dispose();
+        }
+    });
+
+    it('chunks batches by 1 MiB byte budget and skips expressions larger than 64 KiB', async () => {
+        const batches: number[][] = [];
+        const fake = createFakeTransport({
+            onCall: (name, args) => {
+                if (name === 'parse_expression' && Array.isArray(args.expression)) {
+                    batches.push(args.expression.map(e => Buffer.byteLength(String(e), 'utf8')));
+                }
+            },
+        });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory);
+        try {
+            await bridge.connect('/fake/dsc');
+            const oversized = `[concat('${'x'.repeat(65 * 1024)}')]`;
+            const medium = (i: number) => `[concat('${String(i).padStart(4, '0')}${'a'.repeat(40 * 1024)}')]`;
+            const inputs = [oversized, ...Array.from({ length: 30 }, (_, i) => medium(i))];
+            const results = await bridge.parseExpressions('/fake/dsc', inputs, { includeTokens: true });
+            assert.strictEqual(results.has(oversized), false);
+            assert.strictEqual(results.size, 30);
+            assert.strictEqual(batches.length, 2);
+            assert.ok(batches[0].reduce((a, b) => a + b, 0) <= 1024 * 1024);
+        } finally {
+            await bridge.dispose();
+        }
+    });
+
+    it('preserves batch alignment and rejects out-of-bounds tokens on malformed server results', async () => {
+        const fake = createFakeTransport({
+            customParsePayload: () => ({
+                results: [
+                    { isExpression: true, valid: true, tokens: [{ kind: 'bracket', start: 0, end: 999 }], errors: [] },
+                    { isExpression: true, valid: true, tokens: [{ kind: 'bracket', outer: true, start: 0, end: 1 }], errors: [] },
+                ],
+            }),
+        });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory);
+        try {
+            await bridge.connect('/fake/dsc');
+            const results = await bridge.parseExpressions('/fake/dsc', ['[a()]', '[b()]'], { includeTokens: true });
+            assert.strictEqual(results.has('[a()]'), false);
+            assert.strictEqual(results.get('[b()]')?.tokens?.[0].start, 0);
+        } finally {
+            await bridge.dispose();
+        }
+    });
+
+    it('falls back quickly when parse_expression stalls', async () => {
+        const fake = createFakeTransport({ parseDelayMs: 250 });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory, 50);
+        try {
+            await bridge.connect('/fake/dsc');
+            const results = await bridge.parseExpressions('/fake/dsc', ['[utcNow()]'], { includeTokens: true });
+            assert.strictEqual(results.size, 0);
         } finally {
             await bridge.dispose();
         }
