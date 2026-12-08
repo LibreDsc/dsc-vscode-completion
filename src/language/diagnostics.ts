@@ -1,13 +1,13 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { DscKnowledge, JsonSchema, OffsetRange, PathSegment } from '../types';
+import { DscKnowledge, ExpressionParseResult, JsonSchema, OffsetRange, PathSegment } from '../types';
 import {
     alternatives, closestMatch, deref, getItemSchema, getPropertySchema, isClosedObject, jsonTypeOf, listProperties, requiredProperties, schemaTypes,
 } from '../schemaUtils';
 import { allFunctions, yamlScalar } from './completions';
 import { DocModel, InstanceInfo, buildModel } from './docModel';
-import { isExpression, parseExpression } from './expressions';
+import { EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
 import {
     Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
 } from './yamlDoc';
@@ -43,12 +43,17 @@ interface Context {
     instances: Map<string, InstanceInfo>;
     scopes: Set<string>;
     eol: string;
+    parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
     out: DiagnosticSpec[];
 }
 
 const pathKey = (path: PathSegment[]): string => JSON.stringify(path);
 
-export function validate(parsed: ParsedDocument, knowledge: DscKnowledge): DiagnosticSpec[] {
+export function validate(
+    parsed: ParsedDocument,
+    knowledge: DscKnowledge,
+    parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
+): DiagnosticSpec[] {
     const root = parsed.doc.contents;
     if (!isMap(root)) {
         return [];
@@ -64,6 +69,7 @@ export function validate(parsed: ParsedDocument, knowledge: DscKnowledge): Diagn
         instances: new Map(model.instances.map(instance => [pathKey(instance.path), instance])),
         scopes: new Set([pathKey(['resources']), ...model.instances.map(instance => pathKey(instance.scopePath))]),
         eol: parsed.text.includes('\r\n') ? '\r\n' : '\n',
+        parsedExpressions,
         out: [],
     };
 
@@ -527,9 +533,6 @@ function checkUnquotedExpression(ctx: Context, node: YAMLSeq): void {
     });
 }
 
-/** Top-level sections whose strings dsc evaluates as expressions. */
-export const EXPRESSION_SECTIONS = new Set(['resources', 'variables', 'outputs', 'parameters', 'functions']);
-
 function checkExpressions(ctx: Context): void {
     const functions = allFunctions(ctx.model, ctx.knowledge);
     const byName = new Map(functions.map(fn => [fn.name, fn]));
@@ -558,7 +561,13 @@ function checkExpressions(ctx: Context): void {
             ctx.out.push({ ...toRange(start, end), message, severity: 'warning', code, fixes: mapper ? fixes : undefined });
         };
 
-        const expression = parseExpression(value);
+        const serverResult = ctx.parsedExpressions?.get(value);
+        if (serverResult && !serverResult.isExpression) {
+            return;
+        }
+        const expression = serverResult && serverResult.ast !== undefined
+            ? fromServerAst(serverResult)
+            : parseExpression(value);
         for (const error of expression.errors) {
             report(error.start, error.end, `Invalid expression: ${error.message}`, 'expression');
         }

@@ -3,7 +3,18 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
-import { analyzeExpressionPrefix, isExpression, parseExpression, syntaxParameters, tokenAt, tokenizeExpression } from '../src/language/expressions';
+import {
+    analyzeExpressionPrefix,
+    collectDocumentExpressions,
+    fromServerAst,
+    isExpression,
+    parseExpression,
+    syntaxParameters,
+    tokenAt,
+    tokenizeExpression,
+} from '../src/language/expressions';
+import { parse } from '../src/language/yamlDoc';
+import { ExpressionParseResult } from '../src/types';
 
 describe('Expressions', () => {
     describe('isExpression', () => {
@@ -231,6 +242,78 @@ describe('Expressions', () => {
                 ['function', 'parameters', 'parameters', undefined],
                 ['paren', '(', undefined, undefined],
                 ['string', "'pre", 'parameters', 0],
+            ]);
+        });
+    });
+
+    describe('fromServerAst', () => {
+        it('converts namespaced calls, nested accessors, literals, and errors', () => {
+            const serverResult: ExpressionParseResult = {
+                isExpression: true,
+                valid: false,
+                ast: {
+                    kind: 'memberAccess',
+                    member: 'actualState',
+                    memberSpan: { start: 42, end: 53 },
+                    start: 1,
+                    end: 53,
+                    target: {
+                        kind: 'call',
+                        namespace: 'Contoso',
+                        name: 'greet',
+                        nameSpan: { start: 9, end: 14 },
+                        start: 1,
+                        end: 41,
+                        args: [
+                            {
+                                kind: 'indexAccess',
+                                start: 15,
+                                end: 33,
+                                target: {
+                                    kind: 'call',
+                                    namespace: null,
+                                    name: 'variables',
+                                    nameSpan: { start: 15, end: 24 },
+                                    start: 15,
+                                    end: 30,
+                                    args: [{ kind: 'string', value: 'arr', start: 25, end: 29 }],
+                                },
+                                index: { kind: 'number', value: 0, start: 31, end: 32 },
+                            },
+                            { kind: 'boolean', value: true, start: 35, end: 39 },
+                        ],
+                    },
+                },
+                errors: [{ message: 'Test error', code: 'syntax_error', start: 53, end: 54 }],
+            };
+
+            const converted = fromServerAst(serverResult);
+            assert.strictEqual(converted.root?.name, 'Contoso.greet');
+            assert.deepStrictEqual(converted.root?.nameRange, { start: 1, end: 14 });
+            assert.strictEqual(converted.root?.args.length, 2);
+            assert.deepStrictEqual(converted.calls.map(call => call.name), ['Contoso.greet', 'variables']);
+            assert.deepStrictEqual(converted.errors, [{ message: 'Test error', start: 53, end: 54 }]);
+        });
+    });
+
+    describe('collectDocumentExpressions', () => {
+        it('collects unique expression strings from expression sections only', () => {
+            const parsed = parse(`
+metadata:
+  note: "[concat('ignored', 'a')]"
+variables:
+  v: "[concat('a', 'b')]"
+resources:
+  - name: one
+    type: Test/Res
+    properties:
+      a: "[concat('a', 'b')]"
+      b: "[[escaped]"
+      c: "[parameters('p')]"
+`);
+            assert.deepStrictEqual(collectDocumentExpressions(parsed), [
+                "[concat('a', 'b')]",
+                "[parameters('p')]",
             ]);
         });
     });

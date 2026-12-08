@@ -3,7 +3,10 @@
 
 import * as vscode from 'vscode';
 import { getSettings, isJsonDocument } from '../config';
+import { DscLocator } from '../discovery/dscLocator';
+import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { collectDocumentExpressions } from '../language/expressions';
 import {
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
@@ -12,7 +15,7 @@ import {
     getSemanticTokens,
 } from '../language/semanticTokens';
 import { parse } from '../language/yamlDoc';
-import { Log } from '../types';
+import { ExpressionParseResult, Log } from '../types';
 
 const TYPE_INDEX = new Map<SemanticTokenType, number>(SEMANTIC_TOKEN_TYPES.map((type, index) => [type, index]));
 const MODIFIER_MASK = new Map<SemanticTokenModifier, number>(
@@ -33,13 +36,21 @@ export class DscSemanticTokensProvider implements vscode.DocumentSemanticTokensP
     constructor(
         private readonly log: Log,
         private readonly registry: ResourceRegistry,
+        private readonly locator: DscLocator,
+        private readonly bridge: DscMcpBridge,
         private readonly ensureStarted: () => void,
     ) {
         this.disposables = [
             this.changed,
             this.registry.onDidChange(() => this.changed.fire()),
+            this.bridge.onDidConnect(() => {
+                const dscPath = this.locator.find();
+                if (getSettings().parseExpressions && (!dscPath || !this.bridge.isParseExpressionUnsupported(dscPath))) {
+                    this.changed.fire();
+                }
+            }),
             vscode.workspace.onDidChangeConfiguration(event => {
-                if (event.affectsConfiguration('dsc.semanticHighlighting')) {
+                if (event.affectsConfiguration('dsc.semanticHighlighting') || event.affectsConfiguration('dsc.server.parseExpressions')) {
                     this.changed.fire();
                 }
             }),
@@ -50,12 +61,13 @@ export class DscSemanticTokensProvider implements vscode.DocumentSemanticTokensP
         this.disposables.forEach(disposable => disposable.dispose());
     }
 
-    provideDocumentSemanticTokens(
+    async provideDocumentSemanticTokens(
         document: vscode.TextDocument,
         token: vscode.CancellationToken,
-    ): vscode.SemanticTokens | undefined {
+    ): Promise<vscode.SemanticTokens | undefined> {
         const builder = new vscode.SemanticTokensBuilder(DscSemanticTokensProvider.legend);
-        if (!getSettings().semanticHighlighting) {
+        const settings = getSettings();
+        if (!settings.semanticHighlighting) {
             return builder.build();
         }
         this.ensureStarted();
@@ -65,7 +77,29 @@ export class DscSemanticTokensProvider implements vscode.DocumentSemanticTokensP
 
         try {
             const parsed = parse(document.getText(), isJsonDocument(document));
-            const specs = getSemanticTokens(parsed, this.registry);
+            let parsedExpressions: ReadonlyMap<string, ExpressionParseResult> | undefined;
+            const dscPath = settings.parseExpressions ? this.locator.find() : undefined;
+            if (dscPath) {
+                const expressions = collectDocumentExpressions(parsed);
+                if (expressions.length > 0) {
+                    const controller = new AbortController();
+                    const sub = token.onCancellationRequested(() => controller.abort());
+                    try {
+                        parsedExpressions = await this.bridge.parseExpressions(dscPath, expressions, {
+                            includeTokens: true,
+                            includeAst: false,
+                            signal: controller.signal,
+                        });
+                    } finally {
+                        sub.dispose();
+                    }
+                    if (token.isCancellationRequested) {
+                        return undefined;
+                    }
+                }
+            }
+
+            const specs = getSemanticTokens(parsed, this.registry, parsedExpressions);
             for (const spec of specs) {
                 const typeIndex = TYPE_INDEX.get(spec.type);
                 if (typeIndex === undefined) {

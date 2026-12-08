@@ -5,10 +5,14 @@ import * as assert from 'assert';
 import { describe, it } from 'mocha';
 import { DiagnosticSpec, validate } from '../src/language/diagnostics';
 import { parse } from '../src/language/yamlDoc';
+import { ExpressionParseResult } from '../src/types';
 import { KnowledgeOptions, SCHEMA_LINE, applyEdits, knowledge } from './helpers';
 
-function check(text: string, options: KnowledgeOptions & { isJson?: boolean } = {}): DiagnosticSpec[] {
-    return validate(parse(text, options.isJson ?? false), knowledge(options));
+function check(
+    text: string,
+    options: KnowledgeOptions & { isJson?: boolean; parsedExpressions?: ReadonlyMap<string, ExpressionParseResult> } = {},
+): DiagnosticSpec[] {
+    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions);
 }
 
 function codes(diagnostics: DiagnosticSpec[]): string[] {
@@ -274,6 +278,43 @@ resources:
 
         it('skips function checks when the function list is unknown', () => {
             assert.deepStrictEqual(check(`${doc}"[somethingNew('a')]"\n`, { functions: [] }), []);
+        });
+
+        it('uses server-parsed AST and errors when available', () => {
+            const expr = "[add(2147483648, parameters('missing'))]";
+            const serverMap = new Map<string, ExpressionParseResult>([
+                [
+                    expr,
+                    {
+                        isExpression: true,
+                        valid: false,
+                        ast: {
+                            kind: 'call',
+                            namespace: null,
+                            name: 'add',
+                            nameSpan: { start: 1, end: 4 },
+                            start: 1,
+                            end: 39,
+                            args: [
+                                { kind: 'error', message: 'Invalid argument integer', start: 5, end: 15 },
+                                {
+                                    kind: 'call',
+                                    namespace: null,
+                                    name: 'parameters',
+                                    nameSpan: { start: 17, end: 27 },
+                                    start: 17,
+                                    end: 38,
+                                    args: [{ kind: 'string', value: 'missing', start: 28, end: 37 }],
+                                },
+                            ],
+                        },
+                        errors: [{ message: "Invalid 32-bit integer '2147483648'.", code: 'invalid_number', start: 5, end: 15 }],
+                    },
+                ],
+            ]);
+            const diagnostics = check(`${doc}"${expr}"\n`, { parsedExpressions: serverMap });
+            assert.deepStrictEqual(codes(diagnostics), ['expression', 'unknownParameter']);
+            assert.match(diagnostics[0].message, /2147483648/);
         });
     });
 

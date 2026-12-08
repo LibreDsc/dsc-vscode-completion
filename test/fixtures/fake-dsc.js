@@ -113,6 +113,54 @@ if (command[0] === '--version') {
     print({ results: [{ name: 'echo', type: 'Test/Echo', result: { actualState: { received: text.length, whatIf: command.includes('--what-if') } } }], messages: [], hadErrors: false });
 } else if (command[0] === 'sleep') {
     setTimeout(() => undefined, 60000);
+} else if (command[0] === 'server' && process.env.FAKE_DSC_SERVER === '1') {
+    let buffer = '';
+    const send = msg => process.stdout.write(JSON.stringify(msg) + '\n');
+    process.stdin.setEncoding('utf-8');
+    process.stdin.on('data', chunk => {
+        buffer += chunk;
+        let nl;
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line) {
+                continue;
+            }
+            let msg;
+            try {
+                msg = JSON.parse(line);
+            } catch {
+                continue;
+            }
+            if (!msg.method || msg.id === undefined) {
+                continue;
+            }
+            if (msg.method === 'initialize') {
+                send({
+                    jsonrpc: '2.0',
+                    id: msg.id,
+                    result: {
+                        protocolVersion: '2024-11-05',
+                        capabilities: { tools: {} },
+                        serverInfo: { name: 'fake-dsc', version: '3.9.0-test' },
+                    },
+                });
+            } else if (msg.method === 'tools/call') {
+                const name = msg.params && msg.params.name;
+                const toolArgs = (msg.params && msg.params.arguments) || {};
+                if (name === 'show_dsc_resource') {
+                    const schema = schemas[toolArgs.type];
+                    if (!schema) {
+                        send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'resource not found' }] } });
+                    } else {
+                        send({ jsonrpc: '2.0', id: msg.id, result: { isError: false, structuredContent: { type: toolArgs.type, schema } } });
+                    }
+                } else {
+                    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'tool not found' } });
+                }
+            }
+        }
+    });
 } else {
     process.stderr.write(`ERROR unknown command: ${command.join(' ')}\n`);
     process.exit(1);

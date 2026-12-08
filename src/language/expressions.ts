@@ -9,10 +9,28 @@
  * nested expressions, single-quoted strings (with `''` as the escaped quote), integers or booleans.
  */
 
-import { OffsetRange } from '../types';
+import { ExpressionParseResult, OffsetRange, ServerExpressionNode } from '../types';
+import { ParsedDocument, isScalar, walk } from './yamlDoc';
+
+/** Top-level sections whose strings dsc evaluates as expressions. */
+export const EXPRESSION_SECTIONS = new Set(['resources', 'variables', 'outputs', 'parameters', 'functions']);
 
 export function isExpression(value: unknown): boolean {
     return typeof value === 'string' && value.startsWith('[') && !value.startsWith('[[');
+}
+
+/** Collects all unique DSC expression strings in expression-evaluated sections of a document. */
+export function collectDocumentExpressions(parsed: ParsedDocument): string[] {
+    const seen = new Set<string>();
+    walk(parsed, (node, path) => {
+        if (!EXPRESSION_SECTIONS.has(String(path[0]))) {
+            return;
+        }
+        if (isScalar(node) && isExpression(node.value)) {
+            seen.add(node.value as string);
+        }
+    });
+    return [...seen];
 }
 
 export interface StringNode extends OffsetRange {
@@ -647,4 +665,69 @@ export function tokenizeExpression(value: string): ExpressionHighlightToken[] {
     }
 
     return tokens;
+}
+
+/**
+ * Converts a server-parsed {@link ExpressionParseResult} (from `dsc server`'s `parse_expression`)
+ * into a {@link ParsedExpression} usable by diagnostics and hover.
+ */
+export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
+    const calls: CallNode[] = [];
+    const errors: ExpressionError[] = result.errors.map(error => ({
+        message: error.message,
+        start: error.start,
+        end: Math.max(error.end, error.start),
+    }));
+
+    const convert = (node: ServerExpressionNode): ExpressionNode | undefined => {
+        switch (node.kind) {
+            case 'call': {
+                const fullName = node.namespace ? `${node.namespace}.${node.name}` : node.name;
+                const call: CallNode = {
+                    kind: 'call',
+                    name: fullName,
+                    nameRange: {
+                        start: node.namespace ? node.start : node.nameSpan.start,
+                        end: node.nameSpan.end,
+                    },
+                    args: [],
+                    start: node.start,
+                    end: node.end,
+                };
+                calls.push(call);
+                for (const arg of node.args) {
+                    const converted = convert(arg);
+                    if (converted) {
+                        call.args.push(converted);
+                    }
+                }
+                return call;
+            }
+            case 'memberAccess': {
+                const target = convert(node.target);
+                return target
+                    ? { ...target, end: Math.max(target.end, node.end) }
+                    : undefined;
+            }
+            case 'indexAccess': {
+                const target = convert(node.target);
+                convert(node.index);
+                return target
+                    ? { ...target, end: Math.max(target.end, node.end) }
+                    : undefined;
+            }
+            case 'string':
+                return { kind: 'string', value: node.value, start: node.start, end: node.end };
+            case 'number':
+                return { kind: 'number', text: String(node.value), start: node.start, end: node.end };
+            case 'boolean':
+                return { kind: 'boolean', text: String(node.value), start: node.start, end: node.end };
+            case 'error':
+                return { kind: 'number', text: '', start: node.start, end: node.end };
+        }
+    };
+
+    const rootNode = result.ast ? convert(result.ast) : undefined;
+    const root = rootNode?.kind === 'call' ? rootNode : undefined;
+    return { root, calls, errors };
 }

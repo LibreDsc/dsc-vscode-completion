@@ -70,6 +70,7 @@ An unsaved document is passed to `dsc` as it is on screen. If the document decla
 | `dsc.validation.enabled`         | `true`  | Report problems in configuration documents.                                                                                                      |
 | `dsc.codeLens.enabled`           | `true`  | Show the run commands above configuration documents and resource instances.                                                                      |
 | `dsc.semanticHighlighting.enabled` | `true` | Highlight DSC expressions (`[...]`) inside configuration documents.                                                                            |
+| `dsc.server.parseExpressions`      | `true` | Use `dsc server`'s `parse_expression` tool when available for expression highlighting, diagnostics, and hover, falling back to the built-in parser. |
 | `dsc.run.traceLevel`             | `warn`  | Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel.                           |
 
 ## Requirements

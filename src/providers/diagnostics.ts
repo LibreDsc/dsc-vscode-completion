@@ -3,12 +3,14 @@
 
 import * as vscode from 'vscode';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
+import { DscLocator } from '../discovery/dscLocator';
+import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { DiagnosticSpec, FixSpec, Severity, validate } from '../language/diagnostics';
 import { buildModel } from '../language/docModel';
-import { isExpression } from '../language/expressions';
+import { collectDocumentExpressions, isExpression } from '../language/expressions';
 import { parse } from '../language/yamlDoc';
-import { Log } from '../types';
+import { ExpressionParseResult, Log } from '../types';
 
 const SOURCE = 'dsc';
 const DEBOUNCE_MS = 350;
@@ -33,11 +35,14 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
     private readonly collection = vscode.languages.createDiagnosticCollection(SOURCE);
     private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
     private readonly fixes = new Map<string, StoredFix[]>();
+    private readonly controllers = new Map<string, AbortController>();
     private readonly disposables: vscode.Disposable[] = [];
 
     constructor(
         private readonly log: Log,
         private readonly registry: ResourceRegistry,
+        private readonly locator: DscLocator,
+        private readonly bridge: DscMcpBridge,
         private readonly ensureStarted: () => void,
     ) {
         this.disposables.push(
@@ -46,11 +51,17 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             vscode.workspace.onDidChangeTextDocument(event => this.schedule(event.document)),
             vscode.workspace.onDidCloseTextDocument(document => this.clear(document.uri)),
             vscode.workspace.onDidChangeConfiguration(event => {
-                if (event.affectsConfiguration('dsc.validation')) {
+                if (event.affectsConfiguration('dsc.validation') || event.affectsConfiguration('dsc.server.parseExpressions')) {
                     this.validateAll();
                 }
             }),
             this.registry.onDidChange(() => this.validateAll()),
+            this.bridge.onDidConnect(() => {
+                const dscPath = this.locator.find();
+                if (getSettings().parseExpressions && (!dscPath || !this.bridge.isParseExpressionUnsupported(dscPath))) {
+                    this.validateAll();
+                }
+            }),
         );
         this.validateAll();
     }
@@ -60,6 +71,10 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             clearTimeout(timer);
         }
         this.timers.clear();
+        for (const controller of this.controllers.values()) {
+            controller.abort();
+        }
+        this.controllers.clear();
         this.disposables.forEach(disposable => disposable.dispose());
     }
 
@@ -74,6 +89,8 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             clearTimeout(timer);
             this.timers.delete(key);
         }
+        this.controllers.get(key)?.abort();
+        this.controllers.delete(key);
         this.collection.delete(uri);
         this.fixes.delete(key);
     }
@@ -89,27 +106,59 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
         }
         this.timers.set(key, setTimeout(() => {
             this.timers.delete(key);
-            this.run(document);
+            void this.run(document);
         }, DEBOUNCE_MS));
     }
 
-    private run(document: vscode.TextDocument): void {
+    private async run(document: vscode.TextDocument): Promise<void> {
         if (document.isClosed) {
             return;
         }
-        if (!getSettings().validate) {
+        const settings = getSettings();
+        if (!settings.validate) {
             this.clear(document.uri);
             return;
         }
         this.ensureStarted();
 
+        const key = document.uri.toString();
+        this.controllers.get(key)?.abort();
+        const controller = new AbortController();
+        this.controllers.set(key, controller);
+        const version = document.version;
+
         let specs: DiagnosticSpec[];
         try {
             const parsed = parse(document.getText(), isJsonDocument(document));
             this.resolveTypes(parsed);
-            specs = validate(parsed, this.registry);
+
+            let parsedExpressions: ReadonlyMap<string, ExpressionParseResult> | undefined;
+            const dscPath = settings.parseExpressions ? this.locator.find() : undefined;
+            if (dscPath) {
+                const expressions = collectDocumentExpressions(parsed);
+                if (expressions.length > 0) {
+                    parsedExpressions = await this.bridge.parseExpressions(dscPath, expressions, {
+                        includeTokens: false,
+                        includeAst: true,
+                        signal: controller.signal,
+                    });
+                    if (controller.signal.aborted || document.isClosed || document.version !== version) {
+                        return;
+                    }
+                }
+            }
+
+            specs = validate(parsed, this.registry, parsedExpressions);
         } catch (error) {
             this.log.error(`Validation of ${document.fileName} failed`, error);
+            return;
+        } finally {
+            if (this.controllers.get(key) === controller) {
+                this.controllers.delete(key);
+            }
+        }
+
+        if (document.isClosed || document.version !== version) {
             return;
         }
 
@@ -128,7 +177,7 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             return diagnostic;
         });
         this.collection.set(document.uri, diagnostics);
-        this.fixes.set(document.uri.toString(), stored);
+        this.fixes.set(key, stored);
     }
 
     /**

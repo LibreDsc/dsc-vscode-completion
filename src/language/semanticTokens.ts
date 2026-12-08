@@ -1,10 +1,9 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { DscKnowledge } from '../types';
-import { EXPRESSION_SECTIONS } from './diagnostics';
+import { DscKnowledge, ExpressionParseResult } from '../types';
 import { buildModel } from './docModel';
-import { isExpression, tokenizeExpression } from './expressions';
+import { EXPRESSION_SECTIONS, isExpression, tokenizeExpression } from './expressions';
 import { isScalar, ParsedDocument, valueOffsetMapper, walk } from './yamlDoc';
 
 export const SEMANTIC_TOKEN_TYPES = [
@@ -54,7 +53,11 @@ function referenceRole(callName: string | undefined, argIndex: number | undefine
     return undefined;
 }
 
-export function getSemanticTokens(parsed: ParsedDocument, knowledge: DscKnowledge): SemanticTokenSpec[] {
+export function getSemanticTokens(
+    parsed: ParsedDocument,
+    knowledge: DscKnowledge,
+    parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
+): SemanticTokenSpec[] {
     const model = buildModel(parsed, knowledge);
     const builtinNames = new Set(knowledge.getFunctions().map(fn => fn.name));
     const userNames = new Set(model.userFunctions.map(fn => fn.name));
@@ -127,7 +130,13 @@ export function getSemanticTokens(parsed: ParsedDocument, knowledge: DscKnowledg
             pushDocSpan(mapper(valStart), mapper(valEnd), type, modifiers);
         };
 
-        for (const token of tokenizeExpression(value)) {
+        const serverResult = parsedExpressions?.get(value);
+        if (serverResult && !serverResult.isExpression) {
+            return;
+        }
+        const tokens = serverResult?.tokens ?? tokenizeExpression(value);
+
+        for (const token of tokens) {
             switch (token.kind) {
                 case 'bracket':
                     pushValueSpan(token.start, token.end, token.outer ? 'dscExpressionBracket' : 'dscExpressionPunctuation');
@@ -136,6 +145,7 @@ export function getSemanticTokens(parsed: ParsedDocument, knowledge: DscKnowledg
                 case 'comma':
                 case 'dot':
                 case 'other':
+                case 'unknown':
                     pushValueSpan(token.start, token.end, 'dscExpressionPunctuation');
                     break;
                 case 'namespace':

@@ -40,6 +40,7 @@ const runnable = process.platform !== 'win32';
     after(() => {
         delete process.env.FAKE_DSC_LOG;
         delete process.env.FAKE_DSC_OSINFO_VERSION;
+        delete process.env.FAKE_DSC_SERVER;
         fs.rmSync(directory, { recursive: true, force: true });
     });
 
@@ -205,6 +206,21 @@ const runnable = process.platform !== 'win32';
             const { registry } = create({ useMcp: true });
             await registry.refresh();
             assert.strictEqual(registry.getResource('Microsoft/OSInfo')?.schemaState, 'loaded');
+        });
+
+        it('uses dsc server over stdio when available', async () => {
+            fs.rmSync(path.dirname(cacheFile), { recursive: true, force: true });
+            process.env.FAKE_DSC_SERVER = '1';
+            const { registry } = create({ useMcp: true });
+            try {
+                await registry.refresh();
+                assert.strictEqual(registry.getResource('Microsoft/OSInfo')?.schemaState, 'loaded');
+                assert.ok(invocations().some(line => line.endsWith('server')));
+                assert.ok(!invocations().some(line => line.startsWith('resource schema --resource Microsoft/OSInfo')));
+            } finally {
+                delete process.env.FAKE_DSC_SERVER;
+                registry.dispose();
+            }
         });
 
         it('does not call types unknown when adapted resources are not discovered', async () => {

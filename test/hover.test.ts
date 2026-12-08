@@ -5,11 +5,12 @@ import * as assert from 'assert';
 import { describe, it } from 'mocha';
 import { getHover, getSignatureHelp } from '../src/language/hover';
 import { parse } from '../src/language/yamlDoc';
+import { ExpressionParseResult } from '../src/types';
 import { SCHEMA_LINE, cursor, knowledge } from './helpers';
 
-function hover(marked: string, isJson = false) {
+function hover(marked: string, isJson = false, parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>) {
     const { text, offset } = cursor(marked);
-    const result = getHover(parse(text, isJson), offset, knowledge());
+    const result = getHover(parse(text, isJson), offset, knowledge(), parsedExpressions);
     return { text, result, target: result ? text.slice(result.range.start, result.range.end) : undefined };
 }
 
@@ -95,6 +96,51 @@ describe('Hover', () => {
     it('works in JSON documents', () => {
         const { result } = hover('{ "resources": [ { "name": "r", "type": "Microsoft.Windows/Registry", "properties": { "key|Path": "x" } } ] }', true);
         assert.ok(result?.contents.includes('The path to the registry key.'));
+    });
+
+    it('uses server-parsed AST for expression hover when provided', () => {
+        const expr = "[concat(parameters('prefix'), variables('region'))]";
+        const serverMap = new Map<string, ExpressionParseResult>([
+            [
+                expr,
+                {
+                    isExpression: true,
+                    valid: true,
+                    ast: {
+                        kind: 'call',
+                        namespace: null,
+                        name: 'concat',
+                        nameSpan: { start: 1, end: 7 },
+                        start: 1,
+                        end: 50,
+                        args: [
+                            {
+                                kind: 'call',
+                                namespace: null,
+                                name: 'parameters',
+                                nameSpan: { start: 8, end: 18 },
+                                start: 8,
+                                end: 28,
+                                args: [{ kind: 'string', value: 'prefix', start: 19, end: 27 }],
+                            },
+                            {
+                                kind: 'call',
+                                namespace: null,
+                                name: 'variables',
+                                nameSpan: { start: 30, end: 39 },
+                                start: 30,
+                                end: 49,
+                                args: [{ kind: 'string', value: 'region', start: 40, end: 48 }],
+                            },
+                        ],
+                    },
+                    errors: [],
+                },
+            ],
+        ]);
+        const { result, target } = hover(at("'prefix')", 3), false, serverMap);
+        assert.strictEqual(target, "'prefix'");
+        assert.ok(result?.contents.includes('Prefix for names'));
     });
 });
 

@@ -1,12 +1,12 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { DscKnowledge, OffsetRange, PathSegment } from '../types';
+import { DscKnowledge, ExpressionParseResult, OffsetRange, PathSegment } from '../types';
 import { describeType, listProperties, requiredProperties } from '../schemaUtils';
 import { allFunctions, functionDocumentation, resourceDocumentation } from './completions';
 import { getCursorContext } from './context';
 import { DocModel, buildModel, resolveSchema } from './docModel';
-import { isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
+import { fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
 import { ParsedDocument, isScalar, locate, rangeOf, valueOffsetMapper } from './yamlDoc';
 import type { Scalar } from 'yaml';
 
@@ -20,7 +20,21 @@ function samePath(a: PathSegment[], b: PathSegment[]): boolean {
     return a.length === b.length && a.every((segment, index) => segment === b[index]);
 }
 
-export function getHover(parsed: ParsedDocument, offset: number, knowledge: DscKnowledge): HoverSpec | undefined {
+/** Returns the expression string under `offset`, if the cursor is inside an expression scalar. */
+export function expressionAt(parsed: ParsedDocument, offset: number): string | undefined {
+    const located = locate(parsed, offset);
+    if (!located || located.role === 'key' || !isScalar(located.node)) {
+        return undefined;
+    }
+    return isExpression(located.node.value) ? (located.node.value as string) : undefined;
+}
+
+export function getHover(
+    parsed: ParsedDocument,
+    offset: number,
+    knowledge: DscKnowledge,
+    parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
+): HoverSpec | undefined {
     const located = locate(parsed, offset);
     if (!located) {
         return undefined;
@@ -40,7 +54,7 @@ export function getHover(parsed: ParsedDocument, offset: number, knowledge: DscK
     }
     const value = located.node.value;
     if (isExpression(value)) {
-        return expressionHover(parsed, located.node, offset, model, knowledge);
+        return expressionHover(parsed, located.node, offset, model, knowledge, parsedExpressions?.get(value as string));
     }
 
     const instance = model.instances.find(candidate => samePath([...candidate.path, 'type'], located.path));
@@ -92,8 +106,18 @@ function keyHover(model: DocModel, knowledge: DscKnowledge, path: PathSegment[],
     return { contents: lines.join('\n\n'), range };
 }
 
-function expressionHover(parsed: ParsedDocument, node: Scalar, offset: number, model: DocModel, knowledge: DscKnowledge): HoverSpec | undefined {
+function expressionHover(
+    parsed: ParsedDocument,
+    node: Scalar,
+    offset: number,
+    model: DocModel,
+    knowledge: DscKnowledge,
+    serverResult?: ExpressionParseResult,
+): HoverSpec | undefined {
     const value = node.value as string;
+    if (serverResult && !serverResult.isExpression) {
+        return undefined;
+    }
     const mapper = valueOffsetMapper(parsed, node);
     if (!mapper) {
         return undefined;
@@ -104,7 +128,10 @@ function expressionHover(parsed: ParsedDocument, node: Scalar, offset: number, m
         valueOffset++;
     }
 
-    const token = tokenAt(parseExpression(value), valueOffset);
+    const parsedExpression = serverResult && serverResult.ast !== undefined
+        ? fromServerAst(serverResult)
+        : parseExpression(value);
+    const token = tokenAt(parsedExpression, valueOffset);
     if (!token) {
         return undefined;
     }

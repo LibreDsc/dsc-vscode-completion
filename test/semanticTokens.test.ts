@@ -6,6 +6,7 @@ import { describe, it } from 'mocha';
 import { SemanticTokenSpec, getSemanticTokens } from '../src/language/semanticTokens';
 import { LineIndex } from '../src/language/text';
 import { parse } from '../src/language/yamlDoc';
+import { ExpressionParseResult } from '../src/types';
 import { SCHEMA_LINE, knowledge } from './helpers';
 
 interface RenderedToken {
@@ -16,9 +17,13 @@ interface RenderedToken {
     startChar: number;
 }
 
-function collect(text: string, isJson = false): RenderedToken[] {
+function collect(
+    text: string,
+    isJson = false,
+    parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
+): RenderedToken[] {
     const parsed = parse(text, isJson);
-    const specs = getSemanticTokens(parsed, knowledge());
+    const specs = getSemanticTokens(parsed, knowledge(), parsedExpressions);
     assertValidTokenStream(specs, parsed.lines);
     return specs.map(spec => {
         const lineText = parsed.lines.lineText(spec.line);
@@ -291,6 +296,71 @@ resources:
             ['1', 'number'],
             ['+', 'dscExpressionPunctuation'],
             ['2', 'number'],
+            [')', 'dscExpressionPunctuation'],
+            [']', 'dscExpressionBracket'],
+        ]);
+    });
+
+    it('uses server-provided tokens (including unknown and UTF-16 spans) with local fallback', () => {
+        const serverExpr = "[concat('é😀', parameters('prefix'), ?)]";
+        const fallbackExpr = "[variables('region')]";
+        const text = `${SCHEMA_LINE}
+resources:
+  - name: a
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      first: "${serverExpr}"
+      second: "${fallbackExpr}"
+`;
+        const serverMap = new Map<string, ExpressionParseResult>([
+            [
+                serverExpr,
+                {
+                    isExpression: true,
+                    valid: false,
+                    tokens: [
+                        { kind: 'bracket', outer: true, start: 0, end: 1 },
+                        { kind: 'function', callName: 'concat', start: 1, end: 7 },
+                        { kind: 'paren', start: 7, end: 8 },
+                        { kind: 'string', callName: 'concat', argIndex: 0, start: 8, end: 13 },
+                        { kind: 'comma', start: 13, end: 14 },
+                        { kind: 'function', callName: 'parameters', start: 15, end: 25 },
+                        { kind: 'paren', start: 25, end: 26 },
+                        { kind: 'string', callName: 'parameters', argIndex: 0, start: 26, end: 34 },
+                        { kind: 'paren', start: 34, end: 35 },
+                        { kind: 'comma', start: 35, end: 36 },
+                        { kind: 'unknown', start: 37, end: 38 },
+                        { kind: 'paren', start: 38, end: 39 },
+                        { kind: 'bracket', outer: true, start: 39, end: 40 },
+                    ],
+                    errors: [{ message: 'Unexpected syntax', code: 'syntax_error', start: 37, end: 38 }],
+                },
+            ],
+        ]);
+
+        const rendered = collect(text, false, serverMap);
+        assert.deepStrictEqual(rendered.map(t => [t.text, t.type]), [
+            ['[', 'dscExpressionBracket'],
+            ['concat', 'function'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'é😀'", 'string'],
+            [',', 'dscExpressionPunctuation'],
+            ['parameters', 'function'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'", 'string'],
+            ['prefix', 'parameter'],
+            ["'", 'string'],
+            [')', 'dscExpressionPunctuation'],
+            [',', 'dscExpressionPunctuation'],
+            ['?', 'dscExpressionPunctuation'],
+            [')', 'dscExpressionPunctuation'],
+            [']', 'dscExpressionBracket'],
+            ['[', 'dscExpressionBracket'],
+            ['variables', 'function'],
+            ['(', 'dscExpressionPunctuation'],
+            ["'", 'string'],
+            ['region', 'variable'],
+            ["'", 'string'],
             [')', 'dscExpressionPunctuation'],
             [']', 'dscExpressionBracket'],
         ]);

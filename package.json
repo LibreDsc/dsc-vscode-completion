@@ -163,6 +163,11 @@
 					"default": true,
 					"markdownDescription": "Highlight DSC expressions (`[...]`) inside configuration documents."
 				},
+				"dsc.server.parseExpressions": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Use the `dsc server` `parse_expression` tool when available for expression syntax highlighting, diagnostics, and hover, falling back to the built-in parser when unavailable."
+				},
 				"dsc.run.traceLevel": {
 					"type": "string",
 					"enum": [
