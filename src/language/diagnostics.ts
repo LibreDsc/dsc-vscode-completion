@@ -9,7 +9,7 @@ import {
 import { allFunctions, yamlScalar } from './completions';
 import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel';
 import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
-import { IncludeFileChecker, collectIncludePaths } from './includePaths';
+import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import {
     Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
@@ -831,12 +831,23 @@ function checkExpressions(ctx: Context): void {
 // Include paths
 // ----------------------------------------------------------------------------
 
+function includePathIssueMessage(rawPath: string, issue: IncludePathIssue): string {
+    switch (issue) {
+        case 'escapesBaseDir':
+            return `Include path '${rawPath}' cannot navigate above the document's folder.`;
+        case 'driveRelative':
+            return `Include path '${rawPath}' cannot use a drive-relative path.`;
+        case 'uncOrDevice':
+            return `Include path '${rawPath}' cannot use a UNC or device path.`;
+    }
+}
+
 function checkIncludePaths(ctx: Context, includeChecker: IncludeFileChecker | undefined): void {
     for (const entry of collectIncludePaths(ctx.parsed, ctx.knowledge)) {
-        if (entry.escapesBaseDir) {
+        if (entry.issue) {
             ctx.out.push({
                 ...entry.range,
-                message: `Include path '${entry.rawPath}' cannot navigate above the document's folder with '..'.`,
+                message: includePathIssueMessage(entry.rawPath, entry.issue),
                 severity: 'warning',
                 code: 'invalidIncludePath',
             });

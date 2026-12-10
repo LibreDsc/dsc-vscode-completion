@@ -8,11 +8,13 @@ import { ParsedDocument, findPair, isScalar, rangeOf, valueOffsetMapper } from '
 
 export type IncludeProperty = 'configurationFile' | 'parametersFile';
 
+export type IncludePathIssue = 'escapesBaseDir' | 'driveRelative' | 'uncOrDevice';
+
 export interface IncludePathEntry {
     property: IncludeProperty;
     rawPath: string;
     range: OffsetRange;
-    escapesBaseDir: boolean;
+    issue?: IncludePathIssue;
 }
 
 export interface IncludeFileChecker {
@@ -31,6 +33,19 @@ export interface IncludeLinkSpec {
 const INCLUDE_RESOURCE_TYPE = 'microsoft.dsc/include';
 const INCLUDE_PROPERTIES: readonly IncludeProperty[] = ['configurationFile', 'parametersFile'];
 
+/** Normalizes Windows backslashes to POSIX forward slashes so path resolution works on every OS. */
+export function normalizeIncludePath(rawPath: string): string {
+    return rawPath.replace(/\\/g, '/');
+}
+
+function isUncOrDevicePath(rawPath: string): boolean {
+    return /^[\\/]{2}/.test(rawPath);
+}
+
+function isDriveRelativePath(rawPath: string): boolean {
+    return /^[A-Za-z]:(?![\\/])/.test(rawPath);
+}
+
 function isAbsoluteIncludePath(rawPath: string): boolean {
     return rawPath.startsWith('/') || rawPath.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(rawPath);
 }
@@ -40,8 +55,11 @@ function isAbsoluteIncludePath(rawPath: string): boolean {
  * In-folder traversals like `sub/../base.dsc.yaml` normalize within the folder and return false.
  */
 export function escapesBaseDir(rawPath: string): boolean {
-    if (isAbsoluteIncludePath(rawPath)) {
+    if (isUncOrDevicePath(rawPath) || isAbsoluteIncludePath(rawPath)) {
         return false;
+    }
+    if (isDriveRelativePath(rawPath)) {
+        return true;
     }
     let depth = 0;
     for (const segment of rawPath.split(/[\\/]/)) {
@@ -58,6 +76,20 @@ export function escapesBaseDir(rawPath: string): boolean {
         }
     }
     return false;
+}
+
+/** Classifies unsupported or escaping include paths before any filesystem access. */
+export function getIncludePathIssue(rawPath: string): IncludePathIssue | undefined {
+    if (isUncOrDevicePath(rawPath)) {
+        return 'uncOrDevice';
+    }
+    if (isDriveRelativePath(rawPath)) {
+        return 'driveRelative';
+    }
+    if (escapesBaseDir(rawPath)) {
+        return 'escapesBaseDir';
+    }
+    return undefined;
 }
 
 /** Collects literal `configurationFile` and `parametersFile` entries from `Microsoft.DSC/Include` instances. */
@@ -85,11 +117,13 @@ export function collectIncludePaths(parsed: ParsedDocument, knowledge?: DscKnowl
             if (!range) {
                 continue;
             }
+            // DSC unescapes a leading `[[` to a literal `[` at runtime.
+            const rawPath = node.value.startsWith('[[') ? node.value.slice(1) : node.value;
             entries.push({
                 property,
-                rawPath: node.value,
+                rawPath,
                 range,
-                escapesBaseDir: escapesBaseDir(node.value),
+                issue: getIncludePathIssue(rawPath),
             });
         }
     }
@@ -109,7 +143,7 @@ export function getIncludeLinks(
     const baseDir = checker.baseDir;
     const links: IncludeLinkSpec[] = [];
     for (const entry of collectIncludePaths(parsed, knowledge)) {
-        if (!entry.escapesBaseDir && checker.fileExists(baseDir, entry.rawPath)) {
+        if (!entry.issue && checker.fileExists(baseDir, entry.rawPath)) {
             links.push({ property: entry.property, rawPath: entry.rawPath, range: entry.range });
         }
     }

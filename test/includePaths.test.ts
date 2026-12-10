@@ -2,8 +2,9 @@
 // Licensed under the MIT License.
 
 import * as assert from 'assert';
+import * as path from 'path';
 import { describe, it } from 'mocha';
-import { collectIncludePaths, escapesBaseDir, getIncludeLinks } from '../src/language/includePaths';
+import { collectIncludePaths, escapesBaseDir, getIncludeLinks, getIncludePathIssue, normalizeIncludePath } from '../src/language/includePaths';
 import { parse } from '../src/language/yamlDoc';
 import { SCHEMA_LINE, defaultResources, knowledge, resource } from './helpers';
 
@@ -42,6 +43,31 @@ describe('Include paths', () => {
             assert.strictEqual(escapesBaseDir('..\\base.dsc.yaml'), true);
             assert.strictEqual(escapesBaseDir('sub/../../base.dsc.yaml'), true);
             assert.strictEqual(escapesBaseDir('..'), true);
+            assert.strictEqual(escapesBaseDir('C:..\\secret.yaml'), true);
+        });
+    });
+
+    describe('getIncludePathIssue', () => {
+        it('rejects UNC, device, drive-relative, and escaping paths', () => {
+            assert.strictEqual(getIncludePathIssue('\\\\server\\share\\base.dsc.yaml'), 'uncOrDevice');
+            assert.strictEqual(getIncludePathIssue('//server/share/base.dsc.yaml'), 'uncOrDevice');
+            assert.strictEqual(getIncludePathIssue('\\\\?\\C:\\configs\\base.dsc.yaml'), 'uncOrDevice');
+            assert.strictEqual(getIncludePathIssue('\\\\.\\pipe\\dsc'), 'uncOrDevice');
+            assert.strictEqual(getIncludePathIssue('\\/server/share/base.dsc.yaml'), 'uncOrDevice');
+            assert.strictEqual(getIncludePathIssue('C:..\\secret.yaml'), 'driveRelative');
+            assert.strictEqual(getIncludePathIssue('C:base.dsc.yaml'), 'driveRelative');
+            assert.strictEqual(getIncludePathIssue('../base.dsc.yaml'), 'escapesBaseDir');
+            assert.strictEqual(getIncludePathIssue('base.dsc.yaml'), undefined);
+            assert.strictEqual(getIncludePathIssue('sub/../base.dsc.yaml'), undefined);
+            assert.strictEqual(getIncludePathIssue('C:\\configs\\base.dsc.yaml'), undefined);
+            assert.strictEqual(getIncludePathIssue('/etc/dsc/base.dsc.yaml'), undefined);
+        });
+    });
+
+    describe('normalizeIncludePath', () => {
+        it('normalizes backslashes so POSIX path.resolve traverses subdirectories', () => {
+            assert.strictEqual(path.posix.resolve('/configs', normalizeIncludePath('sub\\base.dsc.yaml')), '/configs/sub/base.dsc.yaml');
+            assert.strictEqual(path.win32.resolve('D:\\configs', normalizeIncludePath('sub\\base.dsc.yaml')), 'D:\\configs\\sub\\base.dsc.yaml');
         });
     });
 
@@ -63,26 +89,26 @@ describe('Include paths', () => {
                     property: e.property,
                     rawPath: e.rawPath,
                     slice: text.slice(e.range.start, e.range.end),
-                    escapesBaseDir: e.escapesBaseDir,
+                    issue: e.issue,
                 })),
                 [
                     {
                         property: 'configurationFile',
                         rawPath: 'base.dsc.yaml',
                         slice: 'base.dsc.yaml',
-                        escapesBaseDir: false,
+                        issue: undefined,
                     },
                     {
                         property: 'parametersFile',
                         rawPath: 'params/base.dsc.parameters.yaml',
                         slice: 'params/base.dsc.parameters.yaml',
-                        escapesBaseDir: false,
+                        issue: undefined,
                     },
                     {
                         property: 'configurationFile',
                         rawPath: 'sub/other.dsc.yaml',
                         slice: 'sub/other.dsc.yaml',
-                        escapesBaseDir: false,
+                        issue: undefined,
                     },
                 ],
             );
@@ -109,20 +135,20 @@ describe('Include paths', () => {
                     property: e.property,
                     rawPath: e.rawPath,
                     slice: text.slice(e.range.start, e.range.end),
-                    escapesBaseDir: e.escapesBaseDir,
+                    issue: e.issue,
                 })),
                 [
                     {
                         property: 'configurationFile',
                         rawPath: 'sub\\base.dsc.json',
                         slice: 'sub\\\\base.dsc.json',
-                        escapesBaseDir: false,
+                        issue: undefined,
                     },
                     {
                         property: 'parametersFile',
                         rawPath: '../outside.parameters.json',
                         slice: '../outside.parameters.json',
-                        escapesBaseDir: true,
+                        issue: 'escapesBaseDir',
                     },
                 ],
             );
@@ -161,12 +187,13 @@ describe('Include paths', () => {
 `;
             const entries = collectIncludePaths(parse(text), includeKnowledge);
             assert.strictEqual(entries.length, 1);
-            assert.strictEqual(entries[0].rawPath, '[[literal].dsc.yaml');
+            assert.strictEqual(entries[0].rawPath, '[literal].dsc.yaml');
+            assert.strictEqual(text.slice(entries[0].range.start, entries[0].range.end), '[[literal].dsc.yaml');
         });
     });
 
     describe('getIncludeLinks', () => {
-        it('returns links only for non-escaping paths whose target file exists', () => {
+        it('returns links only for valid paths whose target file exists and never probes invalid paths', () => {
             const text = `${HEAD}  - name: One
     type: Microsoft.DSC/Include
     properties:
@@ -177,11 +204,21 @@ describe('Include paths', () => {
     properties:
       configurationFile: sub/../existing.dsc.yaml
       parametersFile: ../existing.dsc.yaml
+  - name: Unsafe
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: '\\\\server\\share\\remote.dsc.yaml'
+      parametersFile: 'C:..\\secret.yaml'
 `;
+            const probed: string[] = [];
             const links = getIncludeLinks(parse(text), includeKnowledge, {
                 baseDir: '/workspace',
-                fileExists: (_dir, rawPath) => rawPath === 'existing.dsc.yaml' || rawPath === 'sub/../existing.dsc.yaml',
+                fileExists: (_dir, rawPath) => {
+                    probed.push(rawPath);
+                    return rawPath === 'existing.dsc.yaml' || rawPath === 'sub/../existing.dsc.yaml';
+                },
             });
+            assert.deepStrictEqual(probed, ['existing.dsc.yaml', 'missing.parameters.yaml', 'sub/../existing.dsc.yaml']);
             assert.deepStrictEqual(
                 links.map(link => ({
                     property: link.property,

@@ -492,8 +492,33 @@ resources:
             const diagnostics = check(text, { resources: includeResources });
             assert.deepStrictEqual(codes(diagnostics), ['invalidIncludePath', 'invalidIncludePath']);
             assert.strictEqual(diagnostics[0].severity, 'warning');
+            assert.strictEqual(diagnostics[0].message, "Include path '../base.dsc.yaml' cannot navigate above the document's folder.");
             assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '../base.dsc.yaml');
             assert.strictEqual(text.slice(diagnostics[1].start, diagnostics[1].end), 'sub/../../base.parameters.yaml');
+        });
+
+        it('warns without probing on UNC, device, and drive-relative include paths', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: '\\\\server\\share\\base.dsc.yaml'
+      parametersFile: 'C:..\\secret.parameters.yaml'
+`;
+            let probed = false;
+            const diagnostics = check(text, {
+                resources: includeResources,
+                includeChecker: {
+                    baseDir: '/configs',
+                    fileExists: () => {
+                        probed = true;
+                        return true;
+                    },
+                },
+            });
+            assert.strictEqual(probed, false);
+            assert.deepStrictEqual(codes(diagnostics), ['invalidIncludePath', 'invalidIncludePath']);
+            assert.match(diagnostics[0].message, /UNC or device path/);
+            assert.match(diagnostics[1].message, /drive-relative path/);
         });
 
         it('skips existence checks without baseDir and skips expressions', () => {

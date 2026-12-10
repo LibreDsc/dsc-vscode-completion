@@ -10,12 +10,14 @@ import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { DiagnosticSpec, FixSpec, Severity, validate } from '../language/diagnostics';
 import { buildModel } from '../language/docModel';
 import { collectDocumentExpressions, isExpression } from '../language/expressions';
+import { IncludeFileChecker, collectIncludePaths } from '../language/includePaths';
 import { parse } from '../language/yamlDoc';
 import { ExpressionParseResult, Log } from '../types';
-import { isExistingIncludeFile, resolveIncludePath } from './documentLinks';
+import { checkIncludeFiles, isSupportedIncludeUri } from './documentLinks';
 
 const SOURCE = 'dsc';
 const DEBOUNCE_MS = 350;
+const INCLUDE_TARGET_PATTERN = /\.(ya?ml|json)$/i;
 
 const SEVERITIES: Record<Severity, vscode.DiagnosticSeverity> = {
     error: vscode.DiagnosticSeverity.Error,
@@ -52,7 +54,11 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             vscode.workspace.onDidOpenTextDocument(document => this.schedule(document)),
             vscode.workspace.onDidChangeTextDocument(event => this.schedule(event.document)),
             vscode.workspace.onDidCloseTextDocument(document => this.clear(document.uri)),
-            vscode.workspace.onDidSaveTextDocument(() => this.validateAll()),
+            vscode.workspace.onDidSaveTextDocument(document => {
+                if (isDscDocument(document) || INCLUDE_TARGET_PATTERN.test(document.fileName)) {
+                    this.validateAll();
+                }
+            }),
             vscode.workspace.onDidCreateFiles(() => this.validateAll()),
             vscode.workspace.onDidDeleteFiles(() => this.validateAll()),
             vscode.workspace.onDidRenameFiles(() => this.validateAll()),
@@ -154,12 +160,23 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
                 }
             }
 
-            const includeChecker = document.uri.scheme === 'file'
-                ? {
-                    baseDir: path.dirname(document.uri.fsPath),
-                    fileExists: (baseDir: string, rawPath: string) => isExistingIncludeFile(resolveIncludePath(baseDir, rawPath)),
+            let includeChecker: IncludeFileChecker | undefined;
+            if (isSupportedIncludeUri(document.uri)) {
+                const baseDir = path.dirname(document.uri.fsPath);
+                const safePaths = collectIncludePaths(parsed, this.registry)
+                    .filter(entry => !entry.issue)
+                    .map(entry => entry.rawPath);
+                const existing = safePaths.length > 0
+                    ? await checkIncludeFiles(baseDir, safePaths)
+                    : new Map<string, boolean>();
+                if (controller.signal.aborted || document.isClosed || document.version !== version) {
+                    return;
                 }
-                : undefined;
+                includeChecker = {
+                    baseDir,
+                    fileExists: (_dir, rawPath) => existing.get(rawPath) === true,
+                };
+            }
             specs = validate(parsed, this.registry, parsedExpressions, includeChecker);
         } catch (error) {
             this.log.error(`Validation of ${document.fileName} failed`, error);
