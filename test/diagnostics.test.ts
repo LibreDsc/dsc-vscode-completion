@@ -274,6 +274,31 @@ resources:
             assert.deepStrictEqual(check(text), []);
             const diagnostic = only(check(text.replace('Contoso.greet(', 'Contoso.great(')));
             assert.match(diagnostic.message, /Unknown user-defined function 'Contoso.great'/);
+            const wrongKind = only(check(text.replace("Contoso.greet('you')", 'Contoso.greet(1)')));
+            assert.match(wrongKind.message, /'Contoso.greet' expects string for argument 1 but got number/);
+        });
+
+        it('reports arguments of a kind the function does not accept', () => {
+            const text = `${doc}"[concat('port-', 8080)]"\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'argumentType');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), '8080');
+            assert.match(diagnostic.message, /'concat' expects string \| array for argument 2 but got number\./);
+            const repaired = fixed(text, diagnostic);
+            assert.ok(repaired.includes(`"[concat('port-', string(8080))]"`));
+            assert.deepStrictEqual(check(repaired), []);
+        });
+
+        it('knows the kind of parameters, variables and computed results', () => {
+            assert.match(only(check(`${doc}"[add(parameters('prefix'), 1)]"\n`)).message, /but got string \(parameter 'prefix'\)/);
+            assert.match(only(check(`${doc}"[add(variables('region'), 1)]"\n`)).message, /but got string \(variable 'region'\)/);
+            assert.match(only(check(`${doc}"[concat('n-', add(1, 2))]"\n`)).message, /but got number \(returned by 'add'\)/);
+        });
+
+        it('does not judge values that are only known when dsc runs', () => {
+            // `first` hands through whatever the array holds, and a property of a result can be anything.
+            assert.deepStrictEqual(check(`${doc}"[not(first(createArray(true)))]"\n`), []);
+            assert.deepStrictEqual(check(`${doc}"[add(createObject('a', 1).a, 1)]"\n`), []);
         });
 
         it('skips function checks when the function list is unknown', () => {
@@ -315,6 +340,76 @@ resources:
             const diagnostics = check(`${doc}"${expr}"\n`, { parsedExpressions: serverMap });
             assert.deepStrictEqual(codes(diagnostics), ['expression', 'unknownParameter']);
             assert.match(diagnostics[0].message, /2147483648/);
+        });
+    });
+
+    describe('references', () => {
+        const service = `  - name: svc\n    type: Microsoft.Windows/Service\n    properties:\n      name: Spooler\n`;
+        const registry = (extra = ''): string => `  - name: reg\n    type: Microsoft.Windows/Registry\n${extra}    properties:\n      keyPath: HKCU\\Software\n`;
+        const echo = (output: string, extra = ''): string => `  - name: echo\n    type: Microsoft.DSC.Debug/Echo\n${extra}    properties:\n      output: ${output}\n`;
+        const id = (type: string, name: string): string => `"[resourceId('Microsoft.Windows/${type}', '${name}')]"`;
+        const read = (member: string): string => `"[reference(resourceId('Microsoft.Windows/Service', 'svc')).${member}]"`;
+        const dependsOnService = `    dependsOn:\n      - ${id('Service', 'svc')}\n`;
+
+        it('reports properties the referenced resource does not define', () => {
+            assert.deepStrictEqual(check(`${HEAD}${service}${echo(read('pid'), dependsOnService)}`), []);
+            const text = `${HEAD}${service}${echo(read('startTyp'), dependsOnService)}`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unknownMember');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'startTyp');
+            assert.ok(fixed(text, diagnostic).includes(').startType]"'));
+            // dsc looks properties up by their exact name.
+            assert.match(only(check(text.replace('startTyp]', 'Status]'))).message, /not defined by Microsoft.Windows\/Service. Did you mean 'status'/);
+        });
+
+        it('follows indexes and nested properties', () => {
+            const rules = (member: string): string =>
+                `${HEAD}  - name: fw\n    type: Microsoft.Windows/FirewallRuleList\n${echo(`"[reference(resourceId('Microsoft.Windows/FirewallRuleList', 'fw')).rules[0].${member}]"`, `    dependsOn:\n      - ${id('FirewallRuleList', 'fw')}\n`)}`;
+            assert.deepStrictEqual(check(rules('direction')), []);
+            assert.strictEqual(only(check(rules('directon'))).code, 'unknownMember');
+        });
+
+        it('reports a reference to an instance that is not a dependency', () => {
+            const text = `${HEAD}${echo(read('status'))}${service}`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'referenceWithoutDependsOn');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), "reference(resourceId('Microsoft.Windows/Service', 'svc'))");
+            const repaired = fixed(text, diagnostic);
+            assert.ok(repaired.includes(`    type: Microsoft.DSC.Debug/Echo\n${dependsOnService}    properties:\n`));
+            assert.deepStrictEqual(check(repaired), []);
+            // Declared above, the reference works for now; that is worth a note, not a warning.
+            assert.strictEqual(only(check(`${HEAD}${service}${echo(read('status'))}`)).severity, 'information');
+        });
+
+        it('adds to a dependsOn list that is already there', () => {
+            const block = `${HEAD}${registry()}${service}${echo(read('status'), `    dependsOn:\n      - ${id('Registry', 'reg')}\n`)}`;
+            const repairedBlock = fixed(block, only(check(block)));
+            assert.ok(repairedBlock.includes(`    dependsOn:\n      - ${id('Registry', 'reg')}\n      - ${id('Service', 'svc')}\n    properties:\n`));
+            assert.deepStrictEqual(check(repairedBlock), []);
+
+            const flow = `${HEAD}${registry()}${service}${echo(read('status'), `    dependsOn: [${id('Registry', 'reg')}]\n`)}`;
+            const repairedFlow = fixed(flow, only(check(flow)));
+            assert.ok(repairedFlow.includes(`    dependsOn: [${id('Registry', 'reg')}, ${id('Service', 'svc')}]\n`));
+            assert.deepStrictEqual(check(repairedFlow), []);
+        });
+
+        it('accepts a dependency of a dependency', () => {
+            const text = `${HEAD}${echo(read('status'), `    dependsOn:\n      - ${id('Registry', 'reg')}\n`)}${registry(dependsOnService)}${service}`;
+            assert.deepStrictEqual(check(text), []);
+        });
+
+        it('adds dependsOn to JSON documents', () => {
+            const text = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                resources: [
+                    { name: 'echo', type: 'Microsoft.DSC.Debug/Echo', properties: { output: "[reference(resourceId('Microsoft.Windows/Service', 'svc')).status]" } },
+                    { name: 'svc', type: 'Microsoft.Windows/Service', properties: { name: 'Spooler' } },
+                ],
+            }, null, 2);
+            const repaired = fixed(text, only(check(text, { isJson: true })));
+            assert.deepStrictEqual(JSON.parse(repaired).resources[0].dependsOn, ["[resourceId('Microsoft.Windows/Service', 'svc')]"]);
+            assert.deepStrictEqual(check(repaired, { isJson: true }), []);
         });
     });
 

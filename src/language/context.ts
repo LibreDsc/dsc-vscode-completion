@@ -108,6 +108,8 @@ function expressionContext(partial: string, quote: string, offset: number, suffi
         after = (suffix.match(/^[_a-zA-Z0-9.]*/) ?? [''])[0].length;
     } else if (cursor.kind === 'string') {
         after = (suffix.match(/^[^'"\])]*/) ?? [''])[0].length;
+    } else if (cursor.kind === 'member') {
+        after = (suffix.match(/^[a-zA-Z0-9_-]*/) ?? [''])[0].length;
     }
     return {
         cursor,

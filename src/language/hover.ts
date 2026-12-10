@@ -1,12 +1,13 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { DscKnowledge, ExpressionParseResult, OffsetRange, PathSegment } from '../types';
+import { DscKnowledge, ExpressionParseResult, JsonSchema, OffsetRange, PathSegment } from '../types';
 import { describeType, listProperties, requiredProperties } from '../schemaUtils';
 import { allFunctions, functionDocumentation, resourceDocumentation } from './completions';
 import { getCursorContext } from './context';
 import { DocModel, buildModel, resolveSchema } from './docModel';
-import { fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
+import { accessorAt, fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
+import { referenceTarget, referencedState, resolveAccessors } from './references';
 import { ParsedDocument, isScalar, locate, rangeOf, valueOffsetMapper } from './yamlDoc';
 import type { Scalar } from 'yaml';
 
@@ -86,7 +87,13 @@ function keyHover(model: DocModel, knowledge: DscKnowledge, path: PathSegment[],
         return undefined;
     }
     const required = requiredProperties(parent.schema, parent.root).includes(name);
+    return { contents: describeProperty(name, schema, resolved.root, required), range };
+}
 
+/** Markdown for a property: its type, description, allowed values and default. */
+function describeProperty(name: string, schema: JsonSchema, root: JsonSchema, required: boolean): string {
+    const description = (schema.markdownDescription as string | undefined) || schema.description || schema.title;
+    const type = describeType(schema, root);
     const lines = [`**${name}**${type ? ` — \`${type}\`` : ''}${required ? ' *(required)*' : ''}`];
     if (schema.deprecated || schema.deprecationMessage) {
         lines.push(`*Deprecated${typeof schema.deprecationMessage === 'string' ? `: ${schema.deprecationMessage}` : ''}*`);
@@ -103,7 +110,7 @@ function keyHover(model: DocModel, knowledge: DscKnowledge, path: PathSegment[],
     if (schema.readOnly) {
         lines.push('*Read-only: the resource reports this property but you cannot set it.*');
     }
-    return { contents: lines.join('\n\n'), range };
+    return lines.join('\n\n');
 }
 
 function expressionHover(
@@ -131,11 +138,25 @@ function expressionHover(
     const parsedExpression = serverResult && serverResult.ast !== undefined
         ? fromServerAst(serverResult)
         : parseExpression(value);
+    const toRange = (range: OffsetRange): OffsetRange => ({ start: mapper(range.start), end: mapper(range.end) });
+
+    // A property read from `reference(...)`: describe it like the property of the referenced resource it is.
+    const accessed = accessorAt(parsedExpression, valueOffset);
+    if (accessed) {
+        const target = referenceTarget(accessed.call);
+        const state = target ? referencedState(knowledge, target.type) : undefined;
+        const step = state ? resolveAccessors(state.schema, accessed.call.accessors)[accessed.index] : undefined;
+        const { name, nameRange } = accessed.call.accessors[accessed.index];
+        if (!state || !step?.schema || step.unknown || name === undefined || !nameRange) {
+            return undefined;
+        }
+        return { contents: `${describeProperty(name, step.schema, state.schema, false)}\n\n*Property of ${state.resource.type}*`, range: toRange(nameRange) };
+    }
+
     const token = tokenAt(parsedExpression, valueOffset);
     if (!token) {
         return undefined;
     }
-    const toRange = (range: OffsetRange): OffsetRange => ({ start: mapper(range.start), end: mapper(range.end) });
 
     if (token.onName) {
         const fn = allFunctions(model, knowledge).find(candidate => candidate.name === token.call.name);

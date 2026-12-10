@@ -4,6 +4,12 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Properties of a `reference()`**: after `reference(resourceId(...)).` the properties of the referenced resource are completed from its schema, including read-only ones and the items of arrays. They are described on hover, and a property the resource doesn't define is reported with a quick fix
+- **Missing `dependsOn`**: a `reference()` to an instance that is not a dependency, directly or through another dependency, is reported with a quick fix that adds it to `dependsOn`. It is a warning when the instance is declared further down, because the reference then fails, and a note when it is declared above
+- **Argument types**: an argument of a kind the function doesn't accept is reported. This covers literals, parameters with a declared type, variables with a literal value, user-defined functions and functions that compute their result, with a quick fix that converts the argument with `string()` where text is expected
+
 ## [2026.4.0] - 2026-12-10
 
 ### Added

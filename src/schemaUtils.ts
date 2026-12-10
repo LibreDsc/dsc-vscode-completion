@@ -238,6 +238,27 @@ export function getPropertySchema(schema: JsonSchema | undefined, root: JsonSche
     return undefined;
 }
 
+/** True when the schema declares a property with exactly this name, or a pattern that matches it. */
+export function hasExactProperty(schema: JsonSchema | undefined, root: JsonSchema, name: string): boolean {
+    for (const candidate of alternatives(schema, root)) {
+        if (candidate.properties && Object.prototype.hasOwnProperty.call(candidate.properties, name)) {
+            return true;
+        }
+        if (candidate.patternProperties) {
+            for (const pattern of Object.keys(candidate.patternProperties)) {
+                try {
+                    if (new RegExp(pattern).test(name)) {
+                        return true;
+                    }
+                } catch {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /** Schema of the items of an array described by `schema`. */
 export function getItemSchema(schema: JsonSchema | undefined, root: JsonSchema, index = 0): JsonSchema | undefined {
     for (const candidate of alternatives(schema, root)) {

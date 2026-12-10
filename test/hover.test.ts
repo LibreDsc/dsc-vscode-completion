@@ -88,6 +88,14 @@ describe('Hover', () => {
         assert.ok(result?.contents.includes('Resource instance **reg**'));
     });
 
+    it('describes a property read from a reference()', () => {
+        const text = `${DOC}      status: "[reference(resourceId('Microsoft.Windows/Registry', 'reg')).key|Path]"\n`;
+        const { result, target } = hover(text);
+        assert.strictEqual(target, 'keyPath');
+        assert.ok(result?.contents.includes('The path to the registry key.'));
+        assert.ok(result?.contents.includes('Property of Microsoft.Windows/Registry'));
+    });
+
     it('stays quiet where there is nothing to say', () => {
         assert.strictEqual(hover(at('Spooler')).result, undefined);
         assert.strictEqual(hover(at('prefix:')).result, undefined);

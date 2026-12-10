@@ -230,6 +230,7 @@ describe('Completions', () => {
 
         it('expression punctuation only counts inside expressions', () => {
             assert.deepStrictEqual(complete(`${instance}      keyPath: a,|`, { trigger: ',' }).items, []);
+            assert.deepStrictEqual(complete(`${instance}      keyPath: HKCU.|`, { trigger: '.' }).items, []);
             assert.ok(labels(complete(`${instance}      keyPath: "[concat('a',|"`, { trigger: ',' }).items).includes('concat'));
             assert.ok(labels(complete(`${instance}      keyPath: "[concat(|"`, { trigger: '(' }).items).includes('toLower'));
         });
@@ -296,6 +297,24 @@ describe('Completions', () => {
         it('doubles quotes inside single-quoted YAML strings', () => {
             const { items } = complete(`${doc}      output: '[|'`);
             assert.strictEqual(find(items, 'parameters').insertText, "parameters(''$1'')$0");
+        });
+
+        it('offers the properties of the resource a reference() reads', () => {
+            const text = `${HEAD}  - name: svc\n    type: Microsoft.Windows/Service\n  - name: fw\n    type: Microsoft.Windows/FirewallRuleList\n  - name: grp\n    type: Microsoft.DSC/Group\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
+            const service = complete(`${text}"[reference(resourceId('Microsoft.Windows/Service', 'svc')).|"`, { trigger: '.' });
+            // Read-only properties are part of the state, so they are offered here.
+            assert.deepStrictEqual(labels(service.items), ['delayed', 'dependencies', 'name', 'pid', 'retries', 'startType', 'status']);
+            assert.strictEqual(find(service.items, 'startType').insertText, 'startType');
+
+            const replaced = complete(`${text}"[reference(resourceId('Microsoft.Windows/Service', 'svc')).sta|tus]"`);
+            const status = find(replaced.items, 'status');
+            assert.strictEqual(replaced.text.slice(status.replace.start, status.replace.end), 'status');
+
+            const nested = complete(`${text}"[reference(resourceId('Microsoft.Windows/FirewallRuleList', 'fw')).rules[0].|"`);
+            assert.deepStrictEqual(labels(nested.items), ['direction', 'enabled', 'name']);
+
+            // A group returns the results of its nested instances, not a state its schema describes.
+            assert.deepStrictEqual(complete(`${text}"[reference(resourceId('Microsoft.DSC/Group', 'grp')).|"`).items, []);
         });
     });
 

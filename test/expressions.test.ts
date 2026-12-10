@@ -36,9 +36,14 @@ describe('Expressions', () => {
         });
 
         it('parses nested calls, member access and indexes', () => {
-            const parsed = parseExpression("[reference(resourceId('Microsoft/OSInfo', 'os')).actualState.items[0]['key']]");
+            const value = "[reference(resourceId('Microsoft/OSInfo', 'os')).actualState.items[0]['key']]";
+            const parsed = parseExpression(value);
             assert.deepStrictEqual(parsed.errors, []);
             assert.deepStrictEqual(parsed.calls.map(call => call.name), ['reference', 'resourceId']);
+            const accessors = parsed.root?.accessors ?? [];
+            assert.deepStrictEqual(accessors.map(accessor => accessor.name ?? accessor.index), ['actualState', 'items', 0, 'key']);
+            assert.deepStrictEqual(accessors.map(accessor => accessor.nameRange && value.slice(accessor.nameRange.start, accessor.nameRange.end)), ['actualState', 'items', undefined, 'key']);
+            assert.deepStrictEqual(parsed.calls[1].accessors, []);
         });
 
         it('unescapes doubled quotes in strings', () => {
@@ -143,9 +148,21 @@ describe('Expressions', () => {
             assert.strictEqual(frame.stringArgs[0], 'Microsoft/OSInfo');
         });
 
-        it('offers nothing after a complete argument or a member access', () => {
+        it('offers nothing after a complete argument', () => {
             assert.strictEqual(analyzeExpressionPrefix("[concat('a'").kind, 'none');
-            assert.strictEqual(analyzeExpressionPrefix("[reference('x').act").kind, 'none');
+        });
+
+        it('knows which call a property is read from, and through which accessors', () => {
+            const result = analyzeExpressionPrefix("[concat('a', reference(resourceId('A/B', 'c')).rules[0].na");
+            assert.strictEqual(result.kind, 'member');
+            assert.strictEqual(result.partial, 'na');
+            assert.deepStrictEqual(result.memberPath, ['rules', 0]);
+            assert.strictEqual(result.target?.name, 'reference');
+            assert.deepStrictEqual(result.target?.callArgs[0]?.stringArgs, ['A/B', 'c']);
+            assert.deepStrictEqual(result.callStack.map(frame => frame.name), ['concat']);
+            assert.strictEqual(analyzeExpressionPrefix("[reference('x').").kind, 'member');
+            // What an index that is an expression selects is only known when dsc runs.
+            assert.strictEqual(analyzeExpressionPrefix("[reference('x')[copyIndex()].na").kind, 'none');
         });
 
         it('pops calls that are closed', () => {
@@ -299,6 +316,8 @@ describe('Expressions', () => {
             assert.deepStrictEqual(converted.root?.nameRange, { start: 1, end: 14 });
             assert.strictEqual(converted.root?.args.length, 2);
             assert.deepStrictEqual(converted.calls.map(call => call.name), ['Contoso.greet', 'variables']);
+            assert.deepStrictEqual(converted.root?.accessors.map(accessor => [accessor.name, accessor.nameRange]), [['actualState', { start: 42, end: 53 }]]);
+            assert.deepStrictEqual(converted.calls[1].accessors.map(accessor => accessor.index), [0]);
             assert.deepStrictEqual(converted.errors, [{ message: 'Test error', start: 53, end: 54 }]);
         });
 

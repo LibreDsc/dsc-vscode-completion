@@ -12,9 +12,9 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Property completion**: IntelliSense for resource properties at any depth, including nested objects and arrays of objects, with type information and descriptions
 - **Value completion**: Contextual suggestions for property values including enums, booleans, defaults and type hints
 - **Document structure completion**: Top-level sections, resource instance keys such as `dependsOn` and `directives`, parameter types and `resourceId()` entries for `dependsOn`
-- **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines
-- **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear
-- **Hover**: Documentation for properties, resource types, functions, parameters and variables
+- **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines. After `reference(resourceId(...)).` the properties of the referenced resource are completed
+- **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear. Expressions are checked against the document: arguments of a kind the function doesn't accept, properties a referenced resource doesn't define, and a `reference()` to an instance that is missing from `dependsOn`
+- **Hover**: Documentation for properties, resource types, functions, parameters, variables and the properties read from a `reference()`
 - **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
 - **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files (including JSON with comments when opened in JSONC mode)

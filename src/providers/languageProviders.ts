@@ -47,7 +47,7 @@ function instanceTypeAt(text: string, offset: number, isJson: boolean, registry:
 }
 
 export class DscCompletionProvider implements vscode.CompletionItemProvider {
-    static readonly triggerCharacters = [':', ' ', '[', '(', "'", '"', ','];
+    static readonly triggerCharacters = [':', ' ', '[', '(', "'", '"', ',', '.'];
 
     constructor(
         private readonly log: Log,
