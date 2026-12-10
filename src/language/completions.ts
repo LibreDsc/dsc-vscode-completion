@@ -2,9 +2,11 @@
 // Licensed under the MIT License.
 
 import { DscFunction, DscKnowledge, JsonSchema, OffsetRange, PropertyInfo, ResourceInfo, isAdapterKind, isResourceKind } from '../types';
-import { alternatives, extractProperties, getValueCompletions, listProperties, schemaTypes } from '../schemaUtils';
-import { CursorContext, getCursorContext } from './context';
+import { alternatives, extractProperties, getSubschema, getValueCompletions, listProperties, schemaTypes } from '../schemaUtils';
+import { CursorContext, ExpressionContext, getCursorContext } from './context';
 import { DocModel, InstanceInfo, ResolvedSchema, buildModel, instanceForPath, isInstanceScope, resolveSchema } from './docModel';
+import { MEMBER_NAME } from './expressions';
+import { referenceTargetOfFrame, referencedState } from './references';
 import { getNode, mapKeys } from './yamlDoc';
 
 export type CompletionKind = 'resource' | 'property' | 'value' | 'enum' | 'function' | 'reference' | 'snippet';
@@ -130,7 +132,7 @@ export function getCompletions(request: CompletionRequest, knowledge: DscKnowled
     if (trigger === ' ' && ctx.role === 'key' && !ctx.newItem) {
         return [];
     }
-    if (trigger !== undefined && ['(', ',', "'"].includes(trigger) && !ctx.expression) {
+    if (trigger !== undefined && ['(', ',', "'", '.'].includes(trigger) && !ctx.expression) {
         return [];
     }
     if (trigger === '"' && ctx.role === 'key' && !ctx.isJson) {
@@ -657,6 +659,30 @@ export function functionDocumentation(fn: DscFunction): string {
     return lines.filter(line => !!line).join('\n\n');
 }
 
+/** The properties that can be read from `reference(resourceId(...)).`, from the schema of the referenced resource. */
+function memberCompletions(expression: ExpressionContext, knowledge: DscKnowledge): CompletionSpec[] {
+    const cursor = expression.cursor;
+    const target = cursor.target ? referenceTargetOfFrame(cursor.target) : undefined;
+    const state = target ? referencedState(knowledge, target.type) : undefined;
+    if (!state) {
+        return [];
+    }
+    const schema = getSubschema(state.schema, state.schema, cursor.memberPath ?? []);
+    return listProperties(schema, state.schema)
+        // Write-only properties never come back in the state; other names need the `['name']` form.
+        .filter(prop => MEMBER_NAME.test(prop.name) && !prop.schema?.writeOnly)
+        .map(prop => ({
+            label: prop.name,
+            kind: 'property' as const,
+            detail: prop.type || 'property',
+            documentation: propertyDocumentation({ ...prop, required: false }),
+            insertText: prop.name,
+            sortText: `${prop.name.startsWith('_') ? '1' : '0'}_${prop.name}`,
+            replace: expression.replace,
+            deprecated: prop.deprecated,
+        }));
+}
+
 function expressionCompletions(ctx: CursorContext, model: DocModel, knowledge: DscKnowledge): CompletionSpec[] {
     const expression = ctx.expression!;
     const cursor = expression.cursor;
@@ -690,6 +716,9 @@ function expressionCompletions(ctx: CursorContext, model: DocModel, knowledge: D
         });
     }
 
+    if (cursor.kind === 'member') {
+        return memberCompletions(expression, knowledge);
+    }
     if (cursor.kind !== 'string') {
         return [];
     }

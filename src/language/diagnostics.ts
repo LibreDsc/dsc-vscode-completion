@@ -3,11 +3,13 @@
 
 import { DscKnowledge, ExpressionParseResult, JsonSchema, OffsetRange, PathSegment } from '../types';
 import {
-    alternatives, closestMatch, deref, getItemSchema, getPropertySchema, isClosedObject, jsonTypeOf, listProperties, requiredProperties, schemaTypes,
+    alternatives, closestMatch, deref, getItemSchema, getPropertySchema, hasExactProperty, isClosedObject, jsonTypeOf, listProperties, requiredProperties,
+    schemaTypes,
 } from '../schemaUtils';
 import { allFunctions, yamlScalar } from './completions';
-import { DocModel, InstanceInfo, buildModel } from './docModel';
-import { EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
+import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel';
+import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
+import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import {
     Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
 } from './yamlDoc';
@@ -44,6 +46,8 @@ interface Context {
     scopes: Set<string>;
     eol: string;
     parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
+    /** The written-out `dependsOn` entries of the instances looked at so far. */
+    dependencies: Map<InstanceInfo, ResourceRef[]>;
     out: DiagnosticSpec[];
 }
 
@@ -70,6 +74,7 @@ export function validate(
         scopes: new Set([pathKey(['resources']), ...model.instances.map(instance => pathKey(instance.scopePath))]),
         eol: parsed.text.includes('\r\n') ? '\r\n' : '\n',
         parsedExpressions,
+        dependencies: new Map(),
         out: [],
     };
 
@@ -95,26 +100,6 @@ function firstLineRange(ctx: Context, node: Node): OffsetRange {
     const range = rangeOf(node) ?? { start: 0, end: 0 };
     const line = ctx.parsed.lines.positionAt(range.start).line;
     return { start: range.start, end: Math.max(range.start, Math.min(range.end, ctx.parsed.lines.lineEnd(line))) };
-}
-
-function hasExactProperty(schema: JsonSchema, root: JsonSchema, name: string): boolean {
-    for (const candidate of alternatives(schema, root)) {
-        if (candidate.properties && Object.prototype.hasOwnProperty.call(candidate.properties, name)) {
-            return true;
-        }
-        if (candidate.patternProperties) {
-            for (const pattern of Object.keys(candidate.patternProperties)) {
-                try {
-                    if (new RegExp(pattern).test(name)) {
-                        return true;
-                    }
-                } catch {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
 }
 
 function unknownKeyMessage(where: Where, name: string): string {
@@ -533,6 +518,161 @@ function checkUnquotedExpression(ctx: Context, node: YAMLSeq): void {
     });
 }
 
+type Report = (start: number, end: number, message: string, code: string, fixes?: FixSpec[], severity?: Severity) => void;
+
+function hasKind(kinds: string[], kind: string): boolean {
+    const wanted = kind.toLowerCase();
+    return kinds.some(candidate => candidate.toLowerCase() === wanted);
+}
+
+function kindList(kinds: string[]): string {
+    return kinds.map(kind => kind.toLowerCase()).join(' | ');
+}
+
+/** Checks the properties read from `reference(...)` against the schema of the referenced resource. */
+function checkReferenceMembers(
+    ctx: Context,
+    call: CallNode,
+    target: ResourceRef,
+    report: Report,
+    toRange: (start: number, end: number) => OffsetRange,
+): void {
+    const state = call.accessors.length > 0 ? referencedState(ctx.knowledge, target.type) : undefined;
+    const step = state ? resolveAccessors(state.schema, call.accessors).find(candidate => candidate.unknown) : undefined;
+    const name = step?.accessor.name;
+    const range = step?.accessor.nameRange;
+    // Names with an underscore are DSC's own (`_exist`, `_inDesiredState`); resources return them without declaring them.
+    if (!state || !step || name === undefined || !range || name.startsWith('_')) {
+        return;
+    }
+    const known = listProperties(step.parent, state.schema).filter(prop => !prop.schema?.writeOnly).map(prop => prop.name);
+    const suggestion = closestMatch(name, known);
+    report(
+        range.start,
+        range.end,
+        `Property '${name}' is not defined by ${state.resource.type}.` + (suggestion ? ` Did you mean '${suggestion}'?` : ''),
+        'unknownMember',
+        suggestion ? [{ title: `Change to '${suggestion}'`, edits: [{ ...toRange(range.start, range.end), newText: suggestion }] }] : undefined,
+    );
+}
+
+/** The instances an instance names in `dependsOn` with a written-out `resourceId()`. */
+function dependenciesOf(ctx: Context, instance: InstanceInfo): ResourceRef[] {
+    let found = ctx.dependencies.get(instance);
+    if (!found) {
+        found = [];
+        const list = findPair(instance.map, 'dependsOn')?.value;
+        for (const item of isSeq(list) ? list.items : []) {
+            const ref = isScalar(item) && isExpression(item.value) ? resourceIdOf(parseExpression(item.value as string).root) : undefined;
+            if (ref) {
+                found.push(ref);
+            }
+        }
+        ctx.dependencies.set(instance, found);
+    }
+    return found;
+}
+
+/**
+ * dsc processes instances in the order they are declared, moving the ones named in `dependsOn`
+ * ahead. `reference()` only sees instances that were processed already, so reading one that is
+ * not a dependency works by the luck of the declaration order, or not at all.
+ */
+function checkReferenceOrder(ctx: Context, call: CallNode, target: ResourceRef, path: PathSegment[], report: Report): void {
+    const owner = instanceForPath(ctx.model, path);
+    if (!owner) {
+        return;
+    }
+    const scope = pathKey(owner.scopePath);
+    const siblings = ctx.model.instances.filter(instance => pathKey(instance.scopePath) === scope);
+    const find = (ref: ResourceRef): InstanceInfo | undefined =>
+        siblings.find(instance => instance.name === ref.name && instance.type?.toLowerCase() === ref.type.toLowerCase());
+    const referenced = find(target);
+    if (!referenced || referenced === owner) {
+        return;
+    }
+
+    // A dependency of a dependency is processed first as well.
+    const seen = new Set<InstanceInfo>([owner]);
+    const queue = [owner];
+    for (let current = queue.shift(); current; current = queue.shift()) {
+        for (const ref of dependenciesOf(ctx, current)) {
+            const dependency = find(ref);
+            if (dependency === referenced) {
+                return;
+            }
+            if (dependency && !seen.has(dependency)) {
+                seen.add(dependency);
+                queue.push(dependency);
+            }
+        }
+    }
+
+    const declaredLater = siblings.indexOf(referenced) > siblings.indexOf(owner);
+    report(
+        call.nameRange.start,
+        call.accessors[0]?.start ?? call.end,
+        declaredLater
+            ? `reference() reads '${target.name}' before dsc has processed it: the instance is declared further down and is not listed in dependsOn.`
+            : `reference() reads '${target.name}', which is not listed in dependsOn. This only works as long as '${target.name}' stays declared above this instance.`,
+        'referenceWithoutDependsOn',
+        dependsOnFix(ctx, owner, referenced),
+        declaredLater ? 'warning' : 'information',
+    );
+}
+
+/** Builds a fix that adds `target` to the `dependsOn` of `instance`, creating the list when there is none. */
+function dependsOnFix(ctx: Context, instance: InstanceInfo, target: InstanceInfo): FixSpec[] | undefined {
+    const quote = (text: string): string => text.replace(/'/g, "''");
+    // Double quotes are right for JSON and YAML alike; unquoted, YAML would read the brackets as a list.
+    const entry = JSON.stringify(`[resourceId('${quote(target.type ?? '')}', '${quote(target.name ?? '')}')]`);
+    const fix = (offset: number, newText: string): FixSpec[] =>
+        [{ title: `Add '${target.name}' to dependsOn`, edits: [{ start: offset, end: offset, newText }] }];
+    const lines = ctx.parsed.lines;
+    const lineEndOf = (offset: number): number => lines.lineEnd(lines.positionAt(offset).line);
+    const inline = ctx.parsed.isJson || !!instance.map.flow;
+
+    const pair = findPair(instance.map, 'dependsOn');
+    if (pair) {
+        const list = pair.value;
+        const range = isSeq(list) ? rangeOf(list) : undefined;
+        if (isSeq(list) && range) {
+            const last = rangeOf(list.items[list.items.length - 1] as Node | undefined);
+            if (list.flow || ctx.parsed.isJson) {
+                return last ? fix(last.end, `, ${entry}`) : ctx.parsed.text[range.end - 1] === ']' ? fix(range.end - 1, entry) : undefined;
+            }
+            const indent = ' '.repeat(lines.positionAt(range.start).character);
+            return fix(lineEndOf(Math.max(range.start, range.end - 1)), `${ctx.eol}${indent}- ${entry}`);
+        }
+        const keyRange = rangeOf(pair.key as Node | undefined);
+        const empty = list === null || list === undefined || (isScalar(list) && (list.value === null || list.value === ''));
+        if (inline || !keyRange || !empty) {
+            return undefined;
+        }
+        const indent = ' '.repeat(lines.positionAt(keyRange.start).character + 2);
+        return fix(lineEndOf(keyRange.end), `${ctx.eol}${indent}- ${entry}`);
+    }
+
+    // No list yet: it reads best right below the type.
+    const anchor = findPair(instance.map, 'type') ?? findPair(instance.map, 'name');
+    const keyRange = rangeOf(anchor?.key as Node | undefined);
+    const valueRange = rangeOf(anchor?.value as Node | undefined);
+    if (!keyRange || !valueRange) {
+        return undefined;
+    }
+    if (ctx.parsed.isJson) {
+        const mapRange = rangeOf(instance.map);
+        const multiline = !!mapRange && /[\r\n]/.test(ctx.parsed.text.slice(mapRange.start, mapRange.end));
+        const indent = (lines.lineText(lines.positionAt(keyRange.start).line).match(/^\s*/) ?? [''])[0];
+        return fix(valueRange.end, multiline ? `,${ctx.eol}${indent}"dependsOn": [${entry}]` : `, "dependsOn": [${entry}]`);
+    }
+    if (inline) {
+        return undefined;
+    }
+    const indent = ' '.repeat(lines.positionAt(keyRange.start).character);
+    return fix(lineEndOf(Math.max(valueRange.start, valueRange.end - 1)), `${ctx.eol}${indent}dependsOn:${ctx.eol}${indent}  - ${entry}`);
+}
+
 function checkExpressions(ctx: Context): void {
     const functions = allFunctions(ctx.model, ctx.knowledge);
     const byName = new Map(functions.map(fn => [fn.name, fn]));
@@ -557,8 +697,8 @@ function checkExpressions(ctx: Context): void {
         const mapper = valueOffsetMapper(ctx.parsed, node);
         const toRange = (start: number, end: number): OffsetRange =>
             mapper ? { start: mapper(start), end: Math.max(mapper(start), mapper(end)) } : nodeRange;
-        const report = (start: number, end: number, message: string, code: string, fixes?: FixSpec[]): void => {
-            ctx.out.push({ ...toRange(start, end), message, severity: 'warning', code, fixes: mapper ? fixes : undefined });
+        const report: Report = (start, end, message, code, fixes, severity = 'warning') => {
+            ctx.out.push({ ...toRange(start, end), message, severity, code, fixes: mapper ? fixes : undefined });
         };
 
         const serverResult = ctx.parsedExpressions?.get(value);
@@ -576,6 +716,14 @@ function checkExpressions(ctx: Context): void {
         const checkReferences = path[0] !== 'functions';
 
         for (const call of expression.calls) {
+            const target = referenceTarget(call);
+            if (target) {
+                checkReferenceMembers(ctx, call, target, report, toRange);
+                if (path[0] === 'resources') {
+                    checkReferenceOrder(ctx, call, target, path, report);
+                }
+            }
+
             const fn = byName.get(call.name);
             const nameFix = (suggestion: string | undefined): FixSpec[] | undefined => suggestion
                 ? [{ title: `Change to '${suggestion}'`, edits: [{ ...toRange(call.nameRange.start, call.nameRange.end), newText: suggestion }] }]
@@ -608,6 +756,35 @@ function checkExpressions(ctx: Context): void {
                     expected = `${fn.minArgs} to ${fn.maxArgs} arguments`;
                 }
                 report(call.nameRange.start, call.nameRange.end, `'${call.name}' expects ${expected} but got ${call.args.length}.`, 'argumentCount');
+            }
+
+            if (complete) {
+                call.args.forEach((argument, index) => {
+                    const accepted = acceptedKinds(fn, index);
+                    const actual = accepted ? argumentKinds(argument, ctx.model, byName, checkReferences) : undefined;
+                    if (!accepted || !actual || actual.kinds.some(kind => hasKind(accepted, kind))) {
+                        return;
+                    }
+                    // Text is what most functions want, and `string()` turns anything into it.
+                    const toText = byName.get('string');
+                    const convertible = hasKind(accepted, 'String') && !!toText
+                        && actual.kinds.every(kind => hasKind(acceptedKinds(toText, 0) ?? [], kind));
+                    report(
+                        argument.start,
+                        argument.end,
+                        `'${call.name}' expects ${kindList(accepted)} for argument ${index + 1} but got ${kindList(actual.kinds)}${actual.origin ? ` (${actual.origin})` : ''}.`,
+                        'argumentType',
+                        convertible
+                            ? [{
+                                title: 'Convert with string()',
+                                edits: [
+                                    { ...toRange(argument.start, argument.start), newText: 'string(' },
+                                    { ...toRange(argument.end, argument.end), newText: ')' },
+                                ],
+                            }]
+                            : undefined,
+                    );
+                });
             }
 
             if (!checkReferences) {

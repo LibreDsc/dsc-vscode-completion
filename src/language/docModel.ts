@@ -50,6 +50,16 @@ function isPrefix(prefix: PathSegment[], path: PathSegment[]): boolean {
     return prefix.length <= path.length && prefix.every((segment, index) => segment === path[index]);
 }
 
+const DATA_TYPE_KINDS: Record<string, string> = { string: 'String', int: 'Number', bool: 'Boolean', object: 'Object', array: 'Array' };
+
+/**
+ * The kind of value, in the terms functions declare their arguments in, that a parameter or
+ * output of the given data type holds. Secure types are left out: dsc passes them around wrapped.
+ */
+export function dataTypeKind(type: string | undefined): string | undefined {
+    return type !== undefined && Object.prototype.hasOwnProperty.call(DATA_TYPE_KINDS, type) ? DATA_TYPE_KINDS[type] : undefined;
+}
+
 /**
  * Decides whether `properties.resources` of an instance holds nested resource instances. That is
  * the case for group-like resources (Microsoft.DSC/Group, Assertion, the legacy adapter syntax);
@@ -167,9 +177,9 @@ export function buildModel(parsed: ParsedDocument, knowledge?: DscKnowledge): Do
                     continue;
                 }
                 const parameterList = findPair(member.value, 'parameters')?.value;
-                const names = isSeq(parameterList)
-                    ? parameterList.items.map(item => scalarString(findPair(item, 'name')?.value) ?? 'value')
-                    : [];
+                const parameters = isSeq(parameterList) ? parameterList.items : [];
+                const names = parameters.map(item => scalarString(findPair(item, 'name')?.value) ?? 'value');
+                const outputKind = dataTypeKind(scalarString(findPair(findPair(member.value, 'output')?.value, 'type')?.value));
                 model.userFunctions.push({
                     name: `${namespace}.${memberName}`,
                     description: 'User-defined function declared in this configuration document.',
@@ -177,6 +187,11 @@ export function buildModel(parsed: ParsedDocument, knowledge?: DscKnowledge): Do
                     category: ['User'],
                     minArgs: names.length,
                     maxArgs: names.length,
+                    acceptedArgOrderedTypes: parameters.map(item => {
+                        const kind = dataTypeKind(scalarString(findPair(item, 'type')?.value));
+                        return kind ? [kind] : [];
+                    }),
+                    returnTypes: outputKind ? [outputKind] : undefined,
                     userDefined: true,
                 });
             }

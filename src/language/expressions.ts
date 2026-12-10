@@ -9,7 +9,7 @@
  * nested expressions, single-quoted strings (with `''` as the escaped quote), integers or booleans.
  */
 
-import { ExpressionParseResult, OffsetRange, ServerExpressionNode } from '../types';
+import { ExpressionParseResult, OffsetRange, PathSegment, ServerExpressionNode } from '../types';
 import { ParsedDocument, isScalar, walk } from './yamlDoc';
 
 /** Top-level sections whose strings dsc evaluates as expressions. */
@@ -43,12 +43,27 @@ export interface LiteralNode extends OffsetRange {
     text: string;
 }
 
+/** A `.name` or `[index]` applied to the result of a call. */
+export interface AccessorNode extends OffsetRange {
+    /** The property for `.name` and `['name']`. */
+    name?: string;
+    /** Range of the property name, without the dot or the quotes. */
+    nameRange?: OffsetRange;
+    /** The position for `[0]`. Neither this nor `name` is set for an index that is an expression. */
+    index?: number;
+}
+
 export interface CallNode extends OffsetRange {
     kind: 'call';
     name: string;
     nameRange: OffsetRange;
     args: ExpressionNode[];
+    /** What follows the closing parenthesis, in order. The range of the call includes them. */
+    accessors: AccessorNode[];
 }
+
+/** Characters a property name can have in `.name` notation. */
+export const MEMBER_NAME = /^[a-zA-Z0-9_-]+$/;
 
 export type ExpressionNode = CallNode | StringNode | LiteralNode;
 
@@ -66,6 +81,17 @@ export interface ParsedExpression {
 const IDENT_START = /[_a-zA-Z]/;
 const IDENT_PART = /[_a-zA-Z0-9]/;
 const MAX_PARSE_DEPTH = 128;
+
+/** The accessor for `[index]`, where the index is a quoted property name, a position or an expression. */
+function indexAccessor(index: ExpressionNode, start: number, end: number): AccessorNode {
+    if (index.kind === 'string') {
+        return { name: index.value, nameRange: { start: index.start + 1, end: Math.max(index.start + 1, index.end - 1) }, start, end };
+    }
+    if (index.kind === 'number' && /^-?\d+$/.test(index.text)) {
+        return { index: Number(index.text), start, end };
+    }
+    return { start, end };
+}
 
 /** Parses an expression string. Offsets in the result are relative to the start of `value`. */
 export function parseExpression(value: string): ParsedExpression {
@@ -132,7 +158,7 @@ export function parseExpression(value: string): ParsedExpression {
         return fail('The string is missing its closing single quote.', start, value.length);
     };
 
-    const parseAccessors = (depth: number): boolean => {
+    const parseAccessors = (depth: number, accessors: AccessorNode[]): boolean => {
         for (;;) {
             if (value[pos] === '.') {
                 const start = pos;
@@ -145,19 +171,20 @@ export function parseExpression(value: string): ParsedExpression {
                     fail("Expected a property name after '.'.", start, pos + 1);
                     return false;
                 }
+                accessors.push({ name: value.slice(nameStart, pos), nameRange: { start: nameStart, end: pos }, start, end: pos });
             } else if (value[pos] === '[') {
                 const start = pos;
                 pos++;
                 skipSpace();
-                let ok: unknown;
+                let index: ExpressionNode | undefined;
                 if (value[pos] === "'") {
-                    ok = parseString();
+                    index = parseString();
                 } else if (/[-0-9]/.test(value[pos] ?? '')) {
-                    ok = parseNumber();
+                    index = parseNumber();
                 } else {
-                    ok = parseCall(depth + 1);
+                    index = parseCall(depth + 1);
                 }
-                if (!ok) {
+                if (!index) {
                     fail('Expected an index: a number, a quoted property name or an expression.', start, pos + 1);
                     return false;
                 }
@@ -167,6 +194,7 @@ export function parseExpression(value: string): ParsedExpression {
                     return false;
                 }
                 pos++;
+                accessors.push(indexAccessor(index, start, pos));
             } else {
                 return true;
             }
@@ -230,7 +258,7 @@ export function parseExpression(value: string): ParsedExpression {
             return fail(`Expected '(' after '${identifier.name}'.`, identifier.range.start, identifier.range.end);
         }
         pos++;
-        const call: CallNode = { kind: 'call', name: identifier.name, nameRange: identifier.range, args: [], start, end: pos };
+        const call: CallNode = { kind: 'call', name: identifier.name, nameRange: identifier.range, args: [], accessors: [], start, end: pos };
         calls.push(call);
 
         skipSpace();
@@ -255,7 +283,7 @@ export function parseExpression(value: string): ParsedExpression {
                 return fail(`Expected ',' or ')' in the arguments of '${identifier.name}'.`);
             }
         }
-        if (!parseAccessors(depth)) {
+        if (!parseAccessors(depth, call.accessors)) {
             return undefined;
         }
         call.end = pos;
@@ -311,25 +339,43 @@ export function tokenAt(expression: ParsedExpression, offset: number): Expressio
     return found;
 }
 
+/** The call and accessor whose property name is under `offset` (relative to the expression string). */
+export function accessorAt(expression: ParsedExpression, offset: number): { call: CallNode; index: number } | undefined {
+    for (const call of expression.calls) {
+        const index = call.accessors.findIndex(accessor => !!accessor.nameRange && accessor.nameRange.start <= offset && offset <= accessor.nameRange.end);
+        if (index >= 0) {
+            return { call, index };
+        }
+    }
+    return undefined;
+}
+
 export interface CallFrame {
     name: string;
     argIndex: number;
     /** Literal string arguments completed so far, by position. */
     stringArgs: (string | undefined)[];
+    /** Arguments completed so far that are a call and nothing else, by position. */
+    callArgs: (CallFrame | undefined)[];
 }
 
 export interface ExpressionCursor {
     /**
      * `function`: a function name can be typed here. `string`: inside a quoted string argument.
+     * `member`: a property name after the `.` that follows a call.
      * `none`: inside the expression, but nothing can be completed at this spot.
      */
-    kind: 'function' | 'string' | 'none';
+    kind: 'function' | 'string' | 'member' | 'none';
     /** The text typed so far for the item under the cursor. */
     partial: string;
     /** Offset in the prefix where `partial` starts. */
     partialStart: number;
     /** Enclosing calls, outermost first. */
     callStack: CallFrame[];
+    /** `member`: the call whose result the property is read from. */
+    target?: CallFrame;
+    /** `member`: the property names and positions between the call and the cursor. */
+    memberPath?: PathSegment[];
 }
 
 /**
@@ -340,13 +386,24 @@ export function analyzeExpressionPrefix(prefix: string): ExpressionCursor {
     const callStack: CallFrame[] = [];
     let i = 1;
     let lastSignificant = '[';
+    // The call that was just closed, while only accessors have followed it.
+    let closed: CallFrame | undefined;
+    let memberPath: PathSegment[] = [];
+    // A call with accessors is no longer just that call as far as the enclosing call is concerned.
+    const accessed = (): void => {
+        const top = callStack[callStack.length - 1];
+        if (top) {
+            top.callArgs[top.argIndex] = undefined;
+        }
+    };
 
     while (i < prefix.length) {
         const ch = prefix[i];
         if (ch === "'") {
+            closed = undefined;
             const start = i + 1;
             let text = '';
-            let closed = false;
+            let terminated = false;
             i++;
             while (i < prefix.length) {
                 if (prefix[i] === "'") {
@@ -355,14 +412,14 @@ export function analyzeExpressionPrefix(prefix: string): ExpressionCursor {
                         i += 2;
                         continue;
                     }
-                    closed = true;
+                    terminated = true;
                     i++;
                     break;
                 }
                 text += prefix[i];
                 i++;
             }
-            if (!closed) {
+            if (!terminated) {
                 return { kind: 'string', partial: text, partialStart: start, callStack };
             }
             const top = callStack[callStack.length - 1];
@@ -371,6 +428,7 @@ export function analyzeExpressionPrefix(prefix: string): ExpressionCursor {
             }
             lastSignificant = "'";
         } else if (IDENT_START.test(ch)) {
+            closed = undefined;
             const start = i;
             while (i < prefix.length && /[_a-zA-Z0-9.]/.test(prefix[i])) {
                 i++;
@@ -385,13 +443,14 @@ export function analyzeExpressionPrefix(prefix: string): ExpressionCursor {
                 lookahead++;
             }
             if (prefix[lookahead] === '(') {
-                callStack.push({ name, argIndex: 0, stringArgs: [] });
+                callStack.push({ name, argIndex: 0, stringArgs: [], callArgs: [] });
                 i = lookahead + 1;
                 lastSignificant = '(';
             } else {
                 lastSignificant = 'a';
             }
         } else if (ch === ',') {
+            closed = undefined;
             const top = callStack[callStack.length - 1];
             if (top) {
                 top.argIndex++;
@@ -399,12 +458,54 @@ export function analyzeExpressionPrefix(prefix: string): ExpressionCursor {
             lastSignificant = ',';
             i++;
         } else if (ch === ')') {
-            callStack.pop();
+            closed = callStack.pop();
+            memberPath = [];
+            const top = callStack[callStack.length - 1];
+            if (top && closed) {
+                top.callArgs[top.argIndex] = closed;
+            }
             lastSignificant = ')';
             i++;
+        } else if (ch === '.' && closed) {
+            accessed();
+            const start = i + 1;
+            let end = start;
+            while (end < prefix.length && /[a-zA-Z0-9_-]/.test(prefix[end])) {
+                end++;
+            }
+            if (end >= prefix.length) {
+                return { kind: 'member', partial: prefix.slice(start), partialStart: start, callStack, target: closed, memberPath };
+            }
+            if (end === start) {
+                closed = undefined;
+            } else {
+                memberPath.push(prefix.slice(start, end));
+            }
+            lastSignificant = '.';
+            i = end;
+        } else if (ch === '[' && closed) {
+            accessed();
+            const rest = prefix.slice(i);
+            const position = rest.match(/^\[\s*(-?\d+)\s*\]/);
+            const property = position ? null : rest.match(/^\[\s*'((?:[^']|'')*)'\s*\]/);
+            if (position) {
+                memberPath.push(Number(position[1]));
+                i += position[0].length;
+                lastSignificant = ']';
+            } else if (property) {
+                memberPath.push(property[1].replace(/''/g, "'"));
+                i += property[0].length;
+                lastSignificant = ']';
+            } else {
+                // An index that is an expression: what it selects isn't known.
+                closed = undefined;
+                lastSignificant = '[';
+                i++;
+            }
         } else if (/\s/.test(ch)) {
             i++;
         } else {
+            closed = undefined;
             lastSignificant = ch;
             i++;
         }
@@ -726,6 +827,7 @@ export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
                         end: candidate.nameSpan.end,
                     },
                     args: [],
+                    accessors: [],
                     start: candidate.start,
                     end: candidate.end,
                 };
@@ -740,16 +842,30 @@ export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
             }
             case 'memberAccess': {
                 const target = convert(candidate.target, depth + 1);
-                return target
-                    ? { ...target, end: Math.max(target.end, candidate.end) }
-                    : undefined;
+                if (target?.kind !== 'call') {
+                    return target ? { ...target, end: Math.max(target.end, candidate.end) } : undefined;
+                }
+                const span = candidate.memberSpan;
+                const named = typeof candidate.member === 'string' && !!span && validOffset(span.start) && validOffset(span.end);
+                target.accessors.push({
+                    name: named ? candidate.member : undefined,
+                    nameRange: named ? { start: span.start, end: Math.max(span.start, span.end) } : undefined,
+                    start: target.end,
+                    end: Math.max(target.end, candidate.end),
+                });
+                target.end = Math.max(target.end, candidate.end);
+                return target;
             }
             case 'indexAccess': {
                 const target = convert(candidate.target, depth + 1);
-                convert(candidate.index, depth + 1);
-                return target
-                    ? { ...target, end: Math.max(target.end, candidate.end) }
-                    : undefined;
+                const index = convert(candidate.index, depth + 1);
+                if (target?.kind !== 'call') {
+                    return target ? { ...target, end: Math.max(target.end, candidate.end) } : undefined;
+                }
+                const end = Math.max(target.end, candidate.end);
+                target.accessors.push(index ? indexAccessor(index, target.end, end) : { start: target.end, end });
+                target.end = end;
+                return target;
             }
             case 'string':
                 return typeof candidate.value === 'string'
