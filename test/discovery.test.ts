@@ -8,8 +8,8 @@ import * as path from 'path';
 import { describe, it } from 'mocha';
 import { normalizeFunction, bundledFunctions } from '../src/data/functions';
 import {
-    adapterForPsCache, adaptersToQuery, extractSchema, mcpToolPayload, parameterFileCandidates, parseJsonLines, parseVersion,
-    powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo,
+    adapterForPsCache, adaptersToQuery, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parseJsonLines, parseVersion,
+    powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
 } from '../src/discovery/parsers';
 import { DscLocator } from '../src/discovery/dscLocator';
 import { Log } from '../src/types';
@@ -37,6 +37,36 @@ describe('Discovery parsers', () => {
         assert.strictEqual(parseVersion('dsc 3.2.0\n'), '3.2.0');
         assert.strictEqual(parseVersion('dsc 3.4.0-preview.4'), '3.4.0-preview.4');
         assert.strictEqual(parseVersion('nonsense'), undefined);
+    });
+
+    it('reads from the help whether dsc has a command', () => {
+        const commands = (...extra: string[]): string => [
+            'Apply a configuration document',
+            '',
+            'Usage: dsc.exe config [OPTIONS] <COMMAND>',
+            '',
+            'Commands:',
+            '  get     Retrieve the current configuration',
+            '  export  Export the current configuration',
+            ...extra,
+            '  help    Print this message or the help of the given subcommand(s)',
+            '',
+            'Options:',
+            '  -p, --parameters <PARAMETERS>  Parameters to pass to the configuration as JSON or YAML',
+        ].join('\r\n');
+        // dsc 3.4.0-preview.3 has a hidden `resolve` that does something else; it is not listed.
+        assert.strictEqual(helpListsCommand(commands(), 'resolve'), false);
+        assert.strictEqual(helpListsCommand(commands('  resolve  Resolve the current configuration'), 'resolve'), true);
+        assert.strictEqual(helpListsCommand('Usage: dsc.exe config resolve [OPTIONS]', 'resolve'), false);
+    });
+
+    it('strips the timestamp and level from a trace line', () => {
+        assert.strictEqual(
+            traceMessage("2026-12-10T16:44:26.885841Z ERROR Validation: Function 'envvar' requires runtime information\r"),
+            "Validation: Function 'envvar' requires runtime information",
+        );
+        assert.strictEqual(traceMessage('ERROR the configuration is invalid'), 'the configuration is invalid');
+        assert.strictEqual(traceMessage('no output'), 'no output');
     });
 
     describe('toResourceInfo', () => {

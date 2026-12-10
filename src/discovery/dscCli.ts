@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import { normalizeFunction } from '../data/functions';
 import { DscFunction, JsonSchema, Log } from '../types';
 import { DscLocator } from './dscLocator';
-import { parseJsonLines, parseVersion } from './parsers';
+import { helpListsCommand, parseJsonLines, parseVersion } from './parsers';
 
 export interface RunOptions {
     /** Text to write to the process's standard input. */
@@ -119,6 +119,12 @@ export class DscCli {
     async version(): Promise<string | undefined> {
         const result = await this.query(['--version'], 15000);
         return result ? parseVersion(result.stdout) : undefined;
+    }
+
+    /** Whether this dsc can work a configuration document out without invoking resources (`dsc config resolve`). */
+    async supportsConfigResolve(): Promise<boolean> {
+        const result = await this.query(['config', '--help'], 15000);
+        return !!result && result.code === 0 && helpListsCommand(result.stdout, 'resolve');
     }
 
     /**

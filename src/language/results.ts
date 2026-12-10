@@ -5,7 +5,7 @@ import { stringify } from 'yaml';
 
 /** Turns the JSON that `dsc config <operation>` prints into something a person can read. */
 
-export type Operation = 'get' | 'test' | 'set' | 'whatIf' | 'export';
+export type Operation = 'get' | 'test' | 'set' | 'whatIf' | 'export' | 'resolve';
 
 export interface FlatResult {
     /** Instance name, prefixed with the names of the groups it is nested in. */
@@ -18,6 +18,8 @@ export interface FlatResult {
 export interface ResultPane {
     title: string;
     content: string;
+    /** The format of `content`; YAML unless stated otherwise. */
+    language?: 'yaml' | 'json';
 }
 
 export interface ResultView {
@@ -89,12 +91,34 @@ function plural(count: number, noun: string): string {
     return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-export function buildResultView(operation: Operation, output: unknown, source: string): ResultView {
+/**
+ * @param asJson Show a document that dsc returns (the resolved configuration) as JSON rather than
+ * YAML, to match the document it was made from.
+ */
+export function buildResultView(operation: Operation, output: unknown, source: string, asJson = false): ResultView {
     const data = isRecord(output) ? output : {};
     const hadErrors = data.hadErrors === true;
     const messages = (Array.isArray(data.messages) ? data.messages : [])
         .filter(isRecord)
         .map(message => `[${message.level ?? 'info'}] ${message.name ?? ''} (${message.type ?? ''}): ${message.message ?? ''}`);
+
+    if (operation === 'resolve') {
+        // What comes back is the configuration document itself: parameters bound, expressions
+        // evaluated, copy loops expanded and included documents embedded.
+        const count = Array.isArray(data.resources) ? data.resources.length : 0;
+        return {
+            summary: `Resolved to ${plural(count, 'resource instance')}.`,
+            right: {
+                title: 'Resolved configuration',
+                content: (asJson ? JSON.stringify(data, null, 2) : toYaml(data)) + '\n',
+                language: asJson ? 'json' : 'yaml',
+            },
+            hadErrors,
+            messages,
+            attention: 0,
+        };
+    }
+
     const flat = flattenResults(data.results);
     const header = `# dsc config ${operation === 'whatIf' ? 'set --what-if' : operation} — ${source}\n\n`;
 

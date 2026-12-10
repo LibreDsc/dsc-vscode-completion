@@ -4,6 +4,14 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Preview resolved document**: `DSC: Preview Resolved Document` shows what a configuration document turns into, next to the original: parameters bound, expressions evaluated, copy loops expanded and included documents embedded. Nothing is invoked or changed on the computer. The command runs `dsc config resolve` and is offered, in the Command Palette, as a CodeLens link and in the command menu, when the installed `dsc` has that command (3.4.0-preview.5 or later). A parameters file next to the document is passed along, and the preview follows the format of the document, YAML or JSON
+
+### Changed
+
+- The message shown when a run fails no longer starts with the timestamp and level of the `dsc` trace line
+
 ## [2026.5.0] - 2026-12-10
 
 ### Added

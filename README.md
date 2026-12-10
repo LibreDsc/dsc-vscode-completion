@@ -15,7 +15,7 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines. After `reference(resourceId(...)).` the properties of the referenced resource are completed
 - **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear. Expressions are checked against the document: arguments of a kind the function doesn't accept, properties a referenced resource doesn't define, and a `reference()` to an instance that is missing from `dependsOn`
 - **Hover**: Documentation for properties, resource types, functions, parameters, variables and the properties read from a `reference()`
-- **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side
+- **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side. Preview the resolved document to see what parameters, expressions, copy loops and includes turn into
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
 - **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files (including JSON with comments when opened in JSONC mode)
 
@@ -48,6 +48,7 @@ Open the Command Palette (Command+Shift+P on macOS and Ctrl+Shift+P on Windows/L
 | `DSC: Preview Changes (What-If)`| Run `dsc config set --what-if` and show what applying the document would change. Nothing is changed.                                             |
 | `DSC: Apply Configuration`      | Run `dsc config set` after you confirm. This changes the state of your computer.                                                                 |
 | `DSC: Export Configuration`     | Run `dsc config export` and open the exported configuration in a new editor.                                                                     |
+| `DSC: Preview Resolved Document`| Run `dsc config resolve` and show what the document turns into: parameters bound, expressions evaluated, copy loops expanded and included documents embedded. Nothing is invoked or changed. Needs `dsc` 3.4.0-preview.5 or later; the command is hidden on older versions. |
 | `DSC: Refresh Resources`        | Rediscover resources, including adapter-provided ones. Use this after installing new DSC resources or PowerShell modules.                        |
 | `DSC: Clear Cache`              | Clear the persistent resource cache and rediscover all resources. Use this if resources aren't appearing as expected.                            |
 | `DSC: Show Commands`            | Show all of the above in one menu. The same menu opens from the DSC item in the status bar and the gear button in the editor title.              |
@@ -59,6 +60,8 @@ The run commands are also available as CodeLens links at the top of a configurat
 - **Insert current state** replaces the `properties` of the instance with its current state, which is a quick way to start from how the machine is configured today.
 
 An unsaved document is passed to `dsc` as it is on screen. If the document declares parameters and a parameters file sits next to it (`<name>.dsc.parameters.yaml` or `<name>.parameters.yaml`, also `.yml` and `.json`), that file is passed along.
+
+The resolved preview is read-only and is not saved to disk. It contains the values the document was resolved with, including those of `secureString` and `secureObject` parameters, as plain text.
 
 ## Settings
 

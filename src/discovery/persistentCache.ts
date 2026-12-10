@@ -20,6 +20,8 @@ export interface CacheData {
     /** Raw function definitions as printed by `dsc function list`. */
     functions?: unknown[];
     configSchema?: JsonSchema;
+    /** Whether dsc had the public `dsc config resolve` command when it was last asked. */
+    canResolve?: boolean;
     /** When each adapter was last asked for its resources, by lower-cased type name. */
     adapters: Record<string, AdapterQueryState>;
 }

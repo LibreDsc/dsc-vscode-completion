@@ -95,6 +95,16 @@ const runnable = process.platform !== 'win32';
             setTimeout(() => controller.abort(), 100);
             await assert.rejects(pending, /Cancelled/);
         });
+
+        it('knows whether dsc can resolve a document', async () => {
+            assert.strictEqual(await create().cli.supportsConfigResolve(), true);
+            process.env.FAKE_DSC_NO_RESOLVE = '1';
+            try {
+                assert.strictEqual(await create().cli.supportsConfigResolve(), false);
+            } finally {
+                delete process.env.FAKE_DSC_NO_RESOLVE;
+            }
+        });
     });
 
     describe('ResourceRegistry', () => {
@@ -108,6 +118,7 @@ const runnable = process.platform !== 'win32';
             const status = registry.getStatus();
             assert.strictEqual(status.state, 'ready');
             assert.strictEqual(status.dscVersion, '3.9.0-test');
+            assert.strictEqual(status.canResolve, true);
             assert.ok(notifications > 0);
             assert.strictEqual(registry.isReady(), true);
 

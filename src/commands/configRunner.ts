@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscCli, RunResult } from '../discovery/dscCli';
 import { DscLocator } from '../discovery/dscLocator';
-import { parameterFileCandidates } from '../discovery/parsers';
+import { parameterFileCandidates, traceMessage } from '../discovery/parsers';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { buildModel, instanceAtPath } from '../language/docModel';
 import { buildPropertiesEdit, buildSingleInstanceConfig, writableState } from '../language/edits';
@@ -22,6 +22,7 @@ const OPERATION_TITLES: Record<Operation, string> = {
     set: 'Applying the configuration',
     whatIf: 'Previewing changes',
     export: 'Exporting',
+    resolve: 'Resolving the document',
 };
 
 /** Serves the read-only documents that show what dsc returned. */
@@ -157,7 +158,7 @@ export class ConfigRunner {
             }
         }
         if (output === undefined || output === null) {
-            const reason = result.stderr.trim().split(/\r?\n/).filter(line => line.length > 0).pop() ?? 'no output';
+            const reason = traceMessage(result.stderr.trim().split(/\r?\n/).filter(line => line.length > 0).pop() ?? 'no output');
             const choice = await vscode.window.showErrorMessage(`dsc exited with code ${result.code}: ${reason}`, 'Show Log');
             if (choice === 'Show Log') {
                 this.log.show();
@@ -189,6 +190,14 @@ export class ConfigRunner {
             }
         }
 
+        if (operation === 'resolve' && !(this.registry.getStatus().canResolve || await this.cli.supportsConfigResolve())) {
+            const version = this.registry.getStatus().dscVersion;
+            void vscode.window.showWarningMessage(
+                `Previewing the resolved document needs dsc 3.4.0-preview.5 or later${version ? `; this is dsc ${version}` : ''}.`,
+            );
+            return;
+        }
+
         const args = [...this.globalArgs(), 'config'];
         const parametersFile = this.parametersFile(document);
         if (parametersFile) {
@@ -214,11 +223,21 @@ export class ConfigRunner {
         if (!invocation) {
             return;
         }
-        const view = buildResultView(operation, invocation.output, name);
+        const view = buildResultView(operation, invocation.output, name, isJsonDocument(document));
         if (parametersFile) {
             view.summary += ` Parameters: ${path.basename(parametersFile)}.`;
         }
+        if (operation === 'resolve' && this.hasSecureParameters(document)) {
+            // dsc writes the values it was given into the resolved document, secure ones included.
+            view.summary += ' The preview shows the values of secure parameters as plain text.';
+        }
         await this.present(view, operation, name, invocation.result.code);
+    }
+
+    private hasSecureParameters(document: vscode.TextDocument): boolean {
+        const parsed = parse(document.getText(), isJsonDocument(document));
+        return [...buildModel(parsed, this.registry).parameters.values()]
+            .some(parameter => parameter.type === 'secureString' || parameter.type === 'secureObject');
     }
 
     private async present(view: ResultView, operation: Operation, name: string, exitCode: number | null): Promise<void> {
@@ -239,7 +258,8 @@ export class ConfigRunner {
                 { viewColumn: vscode.ViewColumn.Beside, preview: true },
             );
         } else {
-            const uri = this.results.add(`${stem}.${operation}.yaml`, view.right.content);
+            // Results are served from memory and are read-only; nothing is written to disk.
+            const uri = this.results.add(`${stem}.${operation}.${view.right.language ?? 'yaml'}`, view.right.content);
             await vscode.window.showTextDocument(uri, { viewColumn: vscode.ViewColumn.Beside, preview: true });
         }
 
