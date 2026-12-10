@@ -162,6 +162,26 @@ describe('Results', () => {
         assert.strictEqual(view.summary, 'Exported 1 resource instance.');
     });
 
+    it('returns the resolved configuration in the format of the document', () => {
+        // What `dsc config resolve` prints: the document itself, not a list of results.
+        const output = {
+            $schema: 'x',
+            contentVersion: null,
+            resources: [
+                { type: 'T/A', name: 'Site 0', properties: { output: 'web-dev' } },
+                { type: 'T/A', name: 'Site 1', properties: { output: 'web-dev' } },
+            ],
+        };
+        const yaml = buildResultView('resolve', output, 'x');
+        assert.strictEqual(yaml.summary, 'Resolved to 2 resource instances.');
+        assert.strictEqual(yaml.left, undefined);
+        assert.strictEqual(yaml.right.language, 'yaml');
+        assert.ok(yaml.right.content.includes('  - type: T/A\n    name: Site 1\n    properties:\n      output: web-dev\n'));
+        const json = buildResultView('resolve', output, 'x', true);
+        assert.strictEqual(json.right.language, 'json');
+        assert.deepStrictEqual(JSON.parse(json.right.content), output);
+    });
+
     it('falls back to the raw result for output it does not recognise', () => {
         const view = buildResultView('whatIf', { results: [{ name: 'a', type: 'T/A', result: { whatIf: ['would do x'] } }], hadErrors: true, messages: [{ name: 'a', type: 'T/A', message: 'boom', level: 'error' }] }, 'x');
         assert.strictEqual(view.left, undefined);

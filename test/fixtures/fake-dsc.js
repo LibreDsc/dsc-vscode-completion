@@ -101,6 +101,12 @@ if (command[0] === '--version') {
     const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'data', 'configSchema.json'), 'utf-8'));
     schema.properties.fakeOnly = { type: 'string', description: 'Only the fake dsc knows this key.' };
     print(schema);
+} else if (command[0] === 'config' && command.includes('--help')) {
+    const commands = ['get      Retrieve the current configuration', 'set      Set the current configuration'];
+    if (!process.env.FAKE_DSC_NO_RESOLVE) {
+        commands.push('resolve  Resolve the current configuration');
+    }
+    process.stdout.write(`Apply a configuration document\n\nUsage: dsc config [OPTIONS] <COMMAND>\n\nCommands:\n${commands.map(line => `  ${line}`).join('\n')}\n\nOptions:\n  -h, --help  Print help\n`);
 } else if (command[0] === 'config') {
     const operation = command.find(part => ['get', 'test', 'set', 'export'].includes(part));
     const file = option('--file');

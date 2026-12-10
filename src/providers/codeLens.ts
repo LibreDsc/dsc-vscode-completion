@@ -12,18 +12,30 @@ import { findPair, isSeq, parse, rangeOf } from '../language/yamlDoc';
 export class DscCodeLensProvider implements vscode.CodeLensProvider, vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<void>();
     readonly onDidChangeCodeLenses = this.changed.event;
-    private readonly subscription: vscode.Disposable;
+    private readonly subscriptions: vscode.Disposable[];
+    private canResolve: boolean;
 
     constructor(private readonly registry: ResourceRegistry) {
-        this.subscription = vscode.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('dsc.codeLens')) {
-                this.changed.fire();
-            }
-        });
+        this.canResolve = registry.getStatus().canResolve;
+        this.subscriptions = [
+            vscode.workspace.onDidChangeConfiguration(event => {
+                if (event.affectsConfiguration('dsc.codeLens')) {
+                    this.changed.fire();
+                }
+            }),
+            // Which commands there are depends on the dsc that discovery found.
+            registry.onDidChange(() => {
+                const canResolve = registry.getStatus().canResolve;
+                if (canResolve !== this.canResolve) {
+                    this.canResolve = canResolve;
+                    this.changed.fire();
+                }
+            }),
+        ];
     }
 
     dispose(): void {
-        this.subscription.dispose();
+        this.subscriptions.forEach(subscription => subscription.dispose());
         this.changed.dispose();
     }
 
@@ -45,6 +57,9 @@ export class DscCodeLensProvider implements vscode.CodeLensProvider, vscode.Disp
             ['What-if', 'dsc.config.whatIf', 'Show what applying the document would change (dsc config set --what-if)'],
             ['Apply', 'dsc.config.set', 'Apply the document to this computer (dsc config set)'],
         ];
+        if (this.canResolve) {
+            documentCommands.unshift(['Resolve', 'dsc.config.resolve', 'Show the document with parameters, expressions, copy loops and includes worked out (dsc config resolve)']);
+        }
         for (const [title, command, tooltip] of documentCommands) {
             lenses.push(new vscode.CodeLens(top, { title, command, tooltip, arguments: [document.uri] }));
         }

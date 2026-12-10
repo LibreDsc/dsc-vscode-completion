@@ -112,6 +112,16 @@ export function activate(context: vscode.ExtensionContext): void {
     };
 
     const watcher = new ManifestWatcher(log, registry);
+    // The command palette only offers what the installed dsc can do.
+    let canResolve: boolean | undefined;
+    const updateContext = (): void => {
+        const next = registry.getStatus().canResolve;
+        if (next !== canResolve) {
+            canResolve = next;
+            void vscode.commands.executeCommand('setContext', 'dsc.canResolve', next);
+        }
+    };
+    updateContext();
     const diagnostics = new DscDiagnostics(log, registry, locator, bridge, ensureStarted);
     const codeLens = new DscCodeLensProvider(registry);
     const semanticTokens = new DscSemanticTokensProvider(log, registry, locator, bridge, ensureStarted);
@@ -126,6 +136,7 @@ export function activate(context: vscode.ExtensionContext): void {
         semanticTokens,
         new DscStatusBar(registry),
         registry.onDidChange(() => watcher.update()),
+        registry.onDidChange(updateContext),
         vscode.workspace.registerTextDocumentContentProvider(ResultDocuments.scheme, results),
         vscode.languages.registerCompletionItemProvider(
             DOCUMENT_SELECTOR,
@@ -198,7 +209,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     register('dsc.showLog', () => log.show());
 
-    for (const operation of ['get', 'test', 'whatIf', 'set', 'export'] as Operation[]) {
+    for (const operation of ['get', 'test', 'whatIf', 'set', 'export', 'resolve'] as Operation[]) {
         register(`dsc.config.${operation}`, target => {
             ensureStarted();
             return runner.run(operation, target);
@@ -220,6 +231,9 @@ export function activate(context: vscode.ExtensionContext): void {
             { label: '$(settings-gear) Open Settings', command: 'dsc.openSettings' },
         ];
         const status = registry.getStatus();
+        if (status.canResolve) {
+            items.unshift({ label: '$(open-preview) Preview Resolved Document', description: 'dsc config resolve', command: 'dsc.config.resolve' });
+        }
         const picked = await vscode.window.showQuickPick(items, {
             placeHolder: status.dscVersion ? `Microsoft DSC ${status.dscVersion} — ${status.resourceCount} resources` : 'Microsoft DSC',
         });

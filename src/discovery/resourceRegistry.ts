@@ -29,6 +29,8 @@ export interface RegistryStatus {
     state: RegistryState;
     dscPath?: string;
     dscVersion?: string;
+    /** This dsc has `dsc config resolve`, which works a document out without invoking resources. */
+    canResolve: boolean;
     resourceCount: number;
     adaptedCount: number;
     functionCount: number;
@@ -70,6 +72,7 @@ export class ResourceRegistry implements DscKnowledge {
     private coreListed = false;
     private adaptersComplete = false;
     private dscVersion: string | undefined;
+    private canResolve = false;
     private lastRefresh: Date | undefined;
     private lastError: string | undefined;
     private running: Promise<void> | undefined;
@@ -150,6 +153,7 @@ export class ResourceRegistry implements DscKnowledge {
             state: this.state,
             dscPath: this.locator.find(),
             dscVersion: this.dscVersion,
+            canResolve: this.canResolve,
             resourceCount: resources.length,
             adaptedCount: resources.filter(resource => !!resource.requireAdapter).length,
             functionCount: this.functions.length,
@@ -189,6 +193,7 @@ export class ResourceRegistry implements DscKnowledge {
         this.resources = new Map(Object.entries(data.resources));
         this.adapterState = data.adapters ?? {};
         this.dscVersion = data.dscVersion;
+        this.canResolve = data.canResolve === true;
         this.applyFunctions(data.functions);
         if (usableConfigSchema(data.configSchema)) {
             this.liveConfigSchema = data.configSchema;
@@ -216,6 +221,7 @@ export class ResourceRegistry implements DscKnowledge {
             resources: Object.fromEntries(this.resources),
             functions: this.rawFunctions,
             configSchema: this.liveConfigSchema,
+            canResolve: this.canResolve,
             adapters: this.adapterState,
         });
     }
@@ -311,6 +317,7 @@ export class ResourceRegistry implements DscKnowledge {
         if (!this.locator.find()) {
             this.state = 'notFound';
             this.lastError = undefined;
+            this.canResolve = false;
             this.emit();
             return;
         }
@@ -325,17 +332,19 @@ export class ResourceRegistry implements DscKnowledge {
         }
         this.setActivity('Listing resources');
 
-        const [version, listed, functions, configSchema] = await Promise.all([
+        const [version, listed, functions, configSchema, canResolve] = await Promise.all([
             this.cli.version(),
             this.cli.listResources(),
             this.cli.listFunctions(),
             this.cli.configSchema(),
+            this.cli.supportsConfigResolve(),
         ]);
         if (this.disposed) {
             return;
         }
 
         this.dscVersion = version ?? this.dscVersion;
+        this.canResolve = canResolve;
         if (functions && functions.length > 0) {
             this.functions = functions;
             // Keep what was parsed; `Infinity` survives the JSON round trip as "no upper bound".

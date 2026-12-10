@@ -69,6 +69,10 @@
 				"title": "DSC: Export Configuration"
 			},
 			{
+				"command": "dsc.config.resolve",
+				"title": "DSC: Preview Resolved Document"
+			},
+			{
 				"command": "dsc.instance.showState",
 				"title": "DSC: Get State of Resource Instance"
 			},
@@ -111,6 +115,10 @@
 				{
 					"command": "dsc.config.export",
 					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/"
+				},
+				{
+					"command": "dsc.config.resolve",
+					"when": "resourceFilename =~ /\\.dsc(\\.config)?\\.(ya?ml|json)$/ && dsc.canResolve"
 				},
 				{
 					"command": "dsc.instance.showState",

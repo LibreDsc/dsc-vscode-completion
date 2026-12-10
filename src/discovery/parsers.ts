@@ -56,6 +56,23 @@ export function parseVersion(stdout: string): string | undefined {
     return match ? match[1] : undefined;
 }
 
+/**
+ * True when the help text of a dsc command lists `name` as a subcommand. Hidden subcommands are
+ * not listed, which is the point: `dsc config resolve` was hidden, and did something else, before
+ * it became the public command that works a document out without invoking resources.
+ */
+export function helpListsCommand(help: string, name: string): boolean {
+    return help.split(/\r?\n/).some(line => {
+        const words = line.trim().split(/\s+/);
+        return /^\s+\S/.test(line) && words[0] === name && words.length > 1;
+    });
+}
+
+/** The message of a line that dsc traced in plain text: the line without its timestamp and level. */
+export function traceMessage(line: string): string {
+    return line.trim().replace(/^\d{4}-\d{2}-\d{2}T\S+\s+/, '').replace(/^(ERROR|WARN|INFO|DEBUG|TRACE)\s+/, '');
+}
+
 function looksLikeSchema(value: unknown): value is JsonSchema {
     return isRecord(value) && ('properties' in value || 'type' in value || '$schema' in value || '$ref' in value || 'oneOf' in value || 'anyOf' in value || 'allOf' in value);
 }
