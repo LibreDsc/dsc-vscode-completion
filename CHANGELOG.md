@@ -4,6 +4,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+## [2026.5.0] - 2026-12-10
+
 ### Added
 
 - **Properties of a `reference()`**: after `reference(resourceId(...)).` the properties of the referenced resource are completed from its schema, including read-only ones and the items of arrays. They are described on hover, and a property the resource doesn't define is reported with a quick fix
