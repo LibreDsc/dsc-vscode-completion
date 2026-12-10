@@ -1,6 +1,7 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscLocator } from '../discovery/dscLocator';
@@ -11,6 +12,7 @@ import { buildModel } from '../language/docModel';
 import { collectDocumentExpressions, isExpression } from '../language/expressions';
 import { parse } from '../language/yamlDoc';
 import { ExpressionParseResult, Log } from '../types';
+import { isExistingIncludeFile, resolveIncludePath } from './documentLinks';
 
 const SOURCE = 'dsc';
 const DEBOUNCE_MS = 350;
@@ -50,6 +52,10 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             vscode.workspace.onDidOpenTextDocument(document => this.schedule(document)),
             vscode.workspace.onDidChangeTextDocument(event => this.schedule(event.document)),
             vscode.workspace.onDidCloseTextDocument(document => this.clear(document.uri)),
+            vscode.workspace.onDidSaveTextDocument(() => this.validateAll()),
+            vscode.workspace.onDidCreateFiles(() => this.validateAll()),
+            vscode.workspace.onDidDeleteFiles(() => this.validateAll()),
+            vscode.workspace.onDidRenameFiles(() => this.validateAll()),
             vscode.workspace.onDidChangeConfiguration(event => {
                 if (event.affectsConfiguration('dsc.validation') || event.affectsConfiguration('dsc.server.parseExpressions')) {
                     this.validateAll();
@@ -148,7 +154,13 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
                 }
             }
 
-            specs = validate(parsed, this.registry, parsedExpressions);
+            const includeChecker = document.uri.scheme === 'file'
+                ? {
+                    baseDir: path.dirname(document.uri.fsPath),
+                    fileExists: (baseDir: string, rawPath: string) => isExistingIncludeFile(resolveIncludePath(baseDir, rawPath)),
+                }
+                : undefined;
+            specs = validate(parsed, this.registry, parsedExpressions, includeChecker);
         } catch (error) {
             this.log.error(`Validation of ${document.fileName} failed`, error);
             return;

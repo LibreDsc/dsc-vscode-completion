@@ -14,6 +14,7 @@ import { Operation } from './language/results';
 import { Logger } from './logger';
 import { DscCodeLensProvider } from './providers/codeLens';
 import { DscDiagnostics } from './providers/diagnostics';
+import { DscDocumentLinkProvider } from './providers/documentLinks';
 import { DscCompletionProvider, DscHoverProvider, DscSignatureHelpProvider } from './providers/languageProviders';
 import { DscSemanticTokensProvider } from './providers/semanticTokens';
 import { DscStatusBar } from './ui/statusBar';
@@ -153,6 +154,7 @@ export function activate(context: vscode.ExtensionContext): void {
             providedCodeActionKinds: DscDiagnostics.providedCodeActionKinds,
         }),
         vscode.languages.registerCodeLensProvider(DOCUMENT_SELECTOR, codeLens),
+        vscode.languages.registerDocumentLinkProvider(DOCUMENT_SELECTOR, new DscDocumentLinkProvider(registry)),
         vscode.languages.registerDocumentSemanticTokensProvider(
             DOCUMENT_SELECTOR,
             semanticTokens,

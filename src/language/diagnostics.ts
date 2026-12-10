@@ -9,6 +9,7 @@ import {
 import { allFunctions, yamlScalar } from './completions';
 import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel';
 import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
+import { IncludeFileChecker, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import {
     Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
@@ -51,12 +52,15 @@ interface Context {
     out: DiagnosticSpec[];
 }
 
+export type { IncludeFileChecker } from './includePaths';
+
 const pathKey = (path: PathSegment[]): string => JSON.stringify(path);
 
 export function validate(
     parsed: ParsedDocument,
     knowledge: DscKnowledge,
     parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
+    includeChecker?: IncludeFileChecker,
 ): DiagnosticSpec[] {
     const root = parsed.doc.contents;
     if (!isMap(root)) {
@@ -80,6 +84,7 @@ export function validate(
 
     validateValue(ctx, root, config, config, [], { kind: 'document' });
     checkInstances(ctx);
+    checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
 
     ctx.out.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -820,4 +825,30 @@ function checkExpressions(ctx: Context): void {
             }
         }
     });
+}
+
+// ----------------------------------------------------------------------------
+// Include paths
+// ----------------------------------------------------------------------------
+
+function checkIncludePaths(ctx: Context, includeChecker: IncludeFileChecker | undefined): void {
+    for (const entry of collectIncludePaths(ctx.parsed, ctx.knowledge)) {
+        if (entry.escapesBaseDir) {
+            ctx.out.push({
+                ...entry.range,
+                message: `Include path '${entry.rawPath}' cannot navigate above the document's folder with '..'.`,
+                severity: 'warning',
+                code: 'invalidIncludePath',
+            });
+            continue;
+        }
+        if (includeChecker?.baseDir && !includeChecker.fileExists(includeChecker.baseDir, entry.rawPath)) {
+            ctx.out.push({
+                ...entry.range,
+                message: `Included file '${entry.rawPath}' was not found.`,
+                severity: 'warning',
+                code: 'missingIncludeFile',
+            });
+        }
+    }
 }

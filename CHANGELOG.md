@@ -4,6 +4,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Include file links and validation**: `configurationFile` and `parametersFile` in `Microsoft.DSC/Include` instances become clickable links (Ctrl+click) when the target file exists relative to the document's folder. Missing files and relative paths that traverse above the document's folder with `..` are reported with warnings, while expression paths (`[...]`) are skipped
+
 ## [2026.6.0] - 2026-12-10
 
 ### Added

@@ -3,16 +3,20 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
-import { DiagnosticSpec, validate } from '../src/language/diagnostics';
+import { DiagnosticSpec, IncludeFileChecker, validate } from '../src/language/diagnostics';
 import { parse } from '../src/language/yamlDoc';
 import { ExpressionParseResult } from '../src/types';
-import { KnowledgeOptions, SCHEMA_LINE, applyEdits, knowledge } from './helpers';
+import { KnowledgeOptions, SCHEMA_LINE, applyEdits, defaultResources, knowledge, resource } from './helpers';
 
 function check(
     text: string,
-    options: KnowledgeOptions & { isJson?: boolean; parsedExpressions?: ReadonlyMap<string, ExpressionParseResult> } = {},
+    options: KnowledgeOptions & {
+        isJson?: boolean;
+        parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
+        includeChecker?: IncludeFileChecker;
+    } = {},
 ): DiagnosticSpec[] {
-    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions);
+    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions, options.includeChecker);
 }
 
 function codes(diagnostics: DiagnosticSpec[]): string[] {
@@ -425,6 +429,81 @@ resources:
             assert.deepStrictEqual(codes(diagnostics), ['enum', 'unknownProperty']);
             assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '"manual"');
             assert.ok(fixed(text, diagnostics[0]).includes('"startType": "Manual"'));
+        });
+    });
+
+    describe('include paths', () => {
+        const includeResources = [
+            ...defaultResources,
+            resource('Microsoft.DSC/Include', {
+                schema: {
+                    type: 'object',
+                    required: ['configurationFile'],
+                    properties: {
+                        configurationFile: { type: 'string' },
+                        parametersFile: { type: 'string' },
+                    },
+                    additionalProperties: false,
+                },
+            }),
+        ];
+
+        it('accepts existing included files and in-folder relative paths', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: sub/../base.dsc.yaml
+      parametersFile: base.dsc.parameters.yaml
+`;
+            const diagnostics = check(text, {
+                resources: includeResources,
+                includeChecker: { baseDir: '/configs', fileExists: () => true },
+            });
+            assert.deepStrictEqual(diagnostics, []);
+        });
+
+        it('warns when an included file does not exist', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: "missing.dsc.yaml"
+      parametersFile: existing.parameters.yaml
+`;
+            const diagnostic = only(check(text, {
+                resources: includeResources,
+                includeChecker: {
+                    baseDir: '/configs',
+                    fileExists: (_dir, rawPath) => rawPath === 'existing.parameters.yaml',
+                },
+            }));
+            assert.strictEqual(diagnostic.code, 'missingIncludeFile');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'missing.dsc.yaml');
+            assert.match(diagnostic.message, /was not found/);
+        });
+
+        it('warns when a relative include path escapes the document folder', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: ../base.dsc.yaml
+      parametersFile: sub/../../base.parameters.yaml
+`;
+            const diagnostics = check(text, { resources: includeResources });
+            assert.deepStrictEqual(codes(diagnostics), ['invalidIncludePath', 'invalidIncludePath']);
+            assert.strictEqual(diagnostics[0].severity, 'warning');
+            assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '../base.dsc.yaml');
+            assert.strictEqual(text.slice(diagnostics[1].start, diagnostics[1].end), 'sub/../../base.parameters.yaml');
+        });
+
+        it('skips existence checks without baseDir and skips expressions', () => {
+            const text = `${SCHEMA_LINE}\nparameters:\n  config:\n    type: string\nresources:\n  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: "[parameters('config')]"
+      parametersFile: unverified.parameters.yaml
+`;
+            assert.deepStrictEqual(check(text, { resources: includeResources }), []);
         });
     });
 });
