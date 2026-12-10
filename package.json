@@ -2,7 +2,7 @@
 	"name": "dsc-vscode-completion-provider",
 	"displayName": "Desired State Configuration Completion",
 	"description": "IntelliSense, expression highlighting, validation and run commands for Microsoft Desired State Configuration (DSC) configuration documents.",
-	"version": "2026.3.0",
+	"version": "2026.4.0",
 	"publisher": "LibreDsc",
 	"license": "MIT",
 	"icon": "icon.png",

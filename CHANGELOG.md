@@ -4,6 +4,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+## [2026.4.0] - 2026-12-10
+
 ### Added
 
 - **Expression syntax highlighting**: Semantic syntax highlighting inside DSC expressions (`[...]`) across YAML, JSON, and JSONC configuration documents, including multiline scalars, user-defined function namespaces, and `dsc.semanticHighlighting.enabled` ([#4](https://github.com/LibreDsc/dsc-vscode-completion/pull/4))
