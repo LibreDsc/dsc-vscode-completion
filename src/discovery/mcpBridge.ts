@@ -10,6 +10,7 @@ import { mcpToolPayload } from './parsers';
 const CONNECT_TIMEOUT_MS = 15000;
 const CALL_TIMEOUT_MS = 15000;
 const PARSE_CALL_TIMEOUT_MS = 1500;
+const PARSE_COOLDOWN_MS = 30 * 1000;
 const UNAVAILABLE_COOLDOWN_MS = 60 * 1000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_EXPRESSION_BYTES = 64 * 1024;
@@ -215,6 +216,7 @@ export class DscMcpBridge {
 
     private readonly subcommands = new Map<string, ServerSubcommand>();
     private readonly unavailableUntil = new Map<string, number>();
+    private readonly parseCooldownUntil = new Map<string, number>();
     private readonly parseSupport = new Map<string, FeatureSupport>();
     private readonly parseCache = new Map<string, CachedParseEntry>();
     private cachePath: string | undefined;
@@ -226,6 +228,7 @@ export class DscMcpBridge {
         private readonly idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
         private readonly transportFactory?: TransportFactory,
         private readonly parseTimeoutMs = PARSE_CALL_TIMEOUT_MS,
+        private readonly parseCooldownMs = PARSE_COOLDOWN_MS,
     ) {}
 
     onDidConnect(listener: () => void): { dispose(): void } {
@@ -276,10 +279,23 @@ export class DscMcpBridge {
         return this.parseSupport.get(dscPath) === 'unsupported';
     }
 
+    private isParseCoolingDown(dscPath: string): boolean {
+        const until = this.parseCooldownUntil.get(dscPath);
+        if (until === undefined) {
+            return false;
+        }
+        if (Date.now() >= until) {
+            this.parseCooldownUntil.delete(dscPath);
+            return false;
+        }
+        return true;
+    }
+
     /** Clears cached capability flags and parsed expressions (e.g. after `dsc.path` or `dsc.refresh`). */
     reset(): void {
         this.generation++;
         this.unavailableUntil.clear();
+        this.parseCooldownUntil.clear();
         this.parseSupport.clear();
         this.subcommands.clear();
         this.parseCache.clear();
@@ -370,6 +386,7 @@ export class DscMcpBridge {
                 await this.connectWithSubcommand(dscPath, subcommand, gen);
                 this.subcommands.set(dscPath, subcommand);
                 this.unavailableUntil.delete(dscPath);
+                this.parseCooldownUntil.delete(dscPath);
                 this.connectedPath = dscPath;
                 this.activeSubcommand = subcommand;
                 this.touchIdleTimer();
@@ -573,6 +590,10 @@ export class DscMcpBridge {
             this.logBackend('local', 'dsc server temporarily unavailable');
             return results;
         }
+        if (this.isParseCoolingDown(dscPath)) {
+            this.logBackend('local', 'parse_expression in cooldown after timeout/error');
+            return results;
+        }
 
         const missing = expressions.filter(expression => !results.has(expression));
         if (missing.length === 0) {
@@ -618,6 +639,9 @@ export class DscMcpBridge {
                         this.parseSupport.set(dscPath, 'unsupported');
                         this.logBackend('local', 'parse_expression not supported by installed dsc');
                     } else {
+                        if (this.parseCooldownMs > 0) {
+                            this.parseCooldownUntil.set(dscPath, Date.now() + this.parseCooldownMs);
+                        }
                         this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) returned tool error: ${text}`);
                     }
                     break;
@@ -633,11 +657,15 @@ export class DscMcpBridge {
                 }
 
                 if (!rawList) {
+                    if (this.parseCooldownMs > 0) {
+                        this.parseCooldownUntil.set(dscPath, Date.now() + this.parseCooldownMs);
+                    }
                     this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) returned unexpected payload`);
                     break;
                 }
 
                 this.parseSupport.set(dscPath, 'supported');
+                this.parseCooldownUntil.delete(dscPath);
                 let accepted = 0;
                 const count = Math.min(batch.length, rawList.length);
                 for (let i = 0; i < count; i++) {
@@ -663,6 +691,9 @@ export class DscMcpBridge {
                     this.parseSupport.set(dscPath, 'unsupported');
                     this.logBackend('local', 'parse_expression not supported by installed dsc');
                 } else {
+                    if (this.parseCooldownMs > 0) {
+                        this.parseCooldownUntil.set(dscPath, Date.now() + this.parseCooldownMs);
+                    }
                     const message = error instanceof Error ? error.message : String(error);
                     this.logBackend('local', `batch ${batchIndex + 1}/${batches.length} (size ${batch.length}) failed: ${message}`);
                 }

@@ -366,13 +366,39 @@ describe('DscMcpBridge', () => {
         }
     });
 
-    it('falls back quickly when parse_expression stalls', async () => {
-        const fake = createFakeTransport({ parseDelayMs: 250 });
-        const bridge = new DscMcpBridge(quiet, 60000, fake.factory, 50);
+    it('falls back quickly when parse_expression stalls and cools down before retrying', async () => {
+        let parseCalls = 0;
+        let delayMs = 250;
+        const fake = createFakeTransport({
+            get parseDelayMs() {
+                return delayMs;
+            },
+            onCall: name => {
+                if (name === 'parse_expression') {
+                    parseCalls++;
+                }
+            },
+        });
+        const bridge = new DscMcpBridge(quiet, 60000, fake.factory, 50, 80);
         try {
             await bridge.connect('/fake/dsc');
-            const results = await bridge.parseExpressions('/fake/dsc', ['[utcNow()]'], { includeTokens: true });
-            assert.strictEqual(results.size, 0);
+            const first = await bridge.parseExpressions('/fake/dsc', ['[utcNow()]'], { includeTokens: true });
+            assert.strictEqual(first.size, 0);
+            assert.strictEqual(parseCalls, 1);
+
+            // During cooldown, consecutive edits skip calling the server immediately.
+            const started = Date.now();
+            const duringCooldown = await bridge.parseExpressions('/fake/dsc', ['[true()]'], { includeTokens: true });
+            assert.strictEqual(duringCooldown.size, 0);
+            assert.strictEqual(parseCalls, 1);
+            assert.ok(Date.now() - started < 40);
+
+            // Once cooldown expires and the server is responsive again, calls resume.
+            delayMs = 0;
+            await new Promise(resolve => setTimeout(resolve, 100));
+            const recovered = await bridge.parseExpressions('/fake/dsc', ['[true()]'], { includeTokens: true });
+            assert.strictEqual(recovered.size, 1);
+            assert.strictEqual(parseCalls, 2);
         } finally {
             await bridge.dispose();
         }
