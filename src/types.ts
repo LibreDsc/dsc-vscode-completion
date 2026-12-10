@@ -124,3 +124,88 @@ export interface Log {
     warn(message: string): void;
     error(message: string, error?: unknown): void;
 }
+
+/** Token classification returned by `dsc server`'s `parse_expression` tool. */
+export type ServerTokenKind =
+    | 'bracket'
+    | 'paren'
+    | 'comma'
+    | 'dot'
+    | 'namespace'
+    | 'function'
+    | 'property'
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'unknown';
+
+export interface ServerExpressionToken extends OffsetRange {
+    kind: ServerTokenKind;
+    outer?: boolean;
+    callName?: string;
+    argIndex?: number;
+}
+
+export interface ServerParseError extends OffsetRange {
+    message: string;
+    code?: string | null;
+}
+
+export type ServerExpressionNode =
+    | {
+        kind: 'call';
+        namespace?: string | null;
+        name: string;
+        nameSpan: OffsetRange;
+        args: ServerExpressionNode[];
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'memberAccess';
+        target: ServerExpressionNode;
+        member: string;
+        memberSpan: OffsetRange;
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'indexAccess';
+        target: ServerExpressionNode;
+        index: ServerExpressionNode;
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'string';
+        value: string;
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'number';
+        value: number;
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'boolean';
+        value: boolean;
+        start: number;
+        end: number;
+    }
+    | {
+        kind: 'error';
+        message?: string | null;
+        start: number;
+        end: number;
+    };
+
+/** Response entry returned by `dsc server`'s `parse_expression` tool. */
+export interface ExpressionParseResult {
+    isExpression: boolean;
+    valid: boolean;
+    tokens?: ServerExpressionToken[];
+    ast?: ServerExpressionNode | null;
+    errors: ServerParseError[];
+}

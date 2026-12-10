@@ -7,6 +7,7 @@ import { ConfigRunner, ResultDocuments } from './commands/configRunner';
 import { DOCUMENT_SELECTOR, getSettings, isDscDocument } from './config';
 import { DscCli } from './discovery/dscCli';
 import { DscLocator } from './discovery/dscLocator';
+import { DscMcpBridge } from './discovery/mcpBridge';
 import { PersistentCache, defaultCacheDirectory } from './discovery/persistentCache';
 import { ResourceRegistry } from './discovery/resourceRegistry';
 import { Operation } from './language/results';
@@ -14,6 +15,7 @@ import { Logger } from './logger';
 import { DscCodeLensProvider } from './providers/codeLens';
 import { DscDiagnostics } from './providers/diagnostics';
 import { DscCompletionProvider, DscHoverProvider, DscSignatureHelpProvider } from './providers/languageProviders';
+import { DscSemanticTokensProvider } from './providers/semanticTokens';
 import { DscStatusBar } from './ui/statusBar';
 
 const MANIFEST_PATTERN = '*.dsc.{resource,adaptedResource,manifests}.{json,yaml,yml}';
@@ -83,12 +85,20 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const locator = new DscLocator(log, () => getSettings().dscPath);
     const cli = new DscCli(locator, log);
+    const bridge = new DscMcpBridge(log);
     const cacheDirectory = defaultCacheDirectory();
     const cache = new PersistentCache(log, cacheDirectory ? path.join(cacheDirectory, 'vscode-completion-cache.json') : undefined);
-    const registry = new ResourceRegistry(log, locator, cli, cache, () => {
-        const settings = getSettings();
-        return { useMcp: settings.useMcp, adaptedResources: settings.adaptedResources };
-    });
+    const registry = new ResourceRegistry(
+        log,
+        locator,
+        cli,
+        cache,
+        () => {
+            const settings = getSettings();
+            return { useMcp: settings.useMcp, adaptedResources: settings.adaptedResources };
+        },
+        bridge,
+    );
 
     // The extension activates for every YAML and JSON file so that loose files work without a
     // workspace, but dsc is only started once a configuration document is actually in play.
@@ -102,8 +112,9 @@ export function activate(context: vscode.ExtensionContext): void {
     };
 
     const watcher = new ManifestWatcher(log, registry);
-    const diagnostics = new DscDiagnostics(log, registry, ensureStarted);
+    const diagnostics = new DscDiagnostics(log, registry, locator, bridge, ensureStarted);
     const codeLens = new DscCodeLensProvider(registry);
+    const semanticTokens = new DscSemanticTokensProvider(log, registry, locator, bridge, ensureStarted);
     const results = new ResultDocuments();
     const runner = new ConfigRunner(log, registry, cli, locator, results);
 
@@ -112,6 +123,7 @@ export function activate(context: vscode.ExtensionContext): void {
         watcher,
         diagnostics,
         codeLens,
+        semanticTokens,
         new DscStatusBar(registry),
         registry.onDidChange(() => watcher.update()),
         vscode.workspace.registerTextDocumentContentProvider(ResultDocuments.scheme, results),
@@ -120,7 +132,7 @@ export function activate(context: vscode.ExtensionContext): void {
             new DscCompletionProvider(log, registry, ensureStarted),
             ...DscCompletionProvider.triggerCharacters,
         ),
-        vscode.languages.registerHoverProvider(DOCUMENT_SELECTOR, new DscHoverProvider(log, registry, ensureStarted)),
+        vscode.languages.registerHoverProvider(DOCUMENT_SELECTOR, new DscHoverProvider(log, registry, locator, bridge, ensureStarted)),
         vscode.languages.registerSignatureHelpProvider(
             DOCUMENT_SELECTOR,
             new DscSignatureHelpProvider(log, registry),
@@ -130,6 +142,11 @@ export function activate(context: vscode.ExtensionContext): void {
             providedCodeActionKinds: DscDiagnostics.providedCodeActionKinds,
         }),
         vscode.languages.registerCodeLensProvider(DOCUMENT_SELECTOR, codeLens),
+        vscode.languages.registerDocumentSemanticTokensProvider(
+            DOCUMENT_SELECTOR,
+            semanticTokens,
+            DscSemanticTokensProvider.legend,
+        ),
         vscode.workspace.onDidOpenTextDocument(document => {
             if (isDscDocument(document)) {
                 ensureStarted();
@@ -138,6 +155,10 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('dsc.path')) {
                 locator.reset();
+                bridge.reset();
+            }
+            if (event.affectsConfiguration('dsc.server.parseExpressions') && !getSettings().parseExpressions && !getSettings().useMcp) {
+                void bridge.disconnect();
             }
             if (started && (event.affectsConfiguration('dsc.path') || event.affectsConfiguration('dsc.discovery'))) {
                 void registry.refresh({ force: true });

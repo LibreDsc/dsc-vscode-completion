@@ -9,10 +9,28 @@
  * nested expressions, single-quoted strings (with `''` as the escaped quote), integers or booleans.
  */
 
-import { OffsetRange } from '../types';
+import { ExpressionParseResult, OffsetRange, ServerExpressionNode } from '../types';
+import { ParsedDocument, isScalar, walk } from './yamlDoc';
+
+/** Top-level sections whose strings dsc evaluates as expressions. */
+export const EXPRESSION_SECTIONS = new Set(['resources', 'variables', 'outputs', 'parameters', 'functions']);
 
 export function isExpression(value: unknown): boolean {
     return typeof value === 'string' && value.startsWith('[') && !value.startsWith('[[');
+}
+
+/** Collects all unique DSC expression strings in expression-evaluated sections of a document. */
+export function collectDocumentExpressions(parsed: ParsedDocument): string[] {
+    const seen = new Set<string>();
+    walk(parsed, (node, path) => {
+        if (!EXPRESSION_SECTIONS.has(String(path[0]))) {
+            return;
+        }
+        if (isScalar(node) && isExpression(node.value)) {
+            seen.add(node.value as string);
+        }
+    });
+    return [...seen];
 }
 
 export interface StringNode extends OffsetRange {
@@ -47,6 +65,7 @@ export interface ParsedExpression {
 
 const IDENT_START = /[_a-zA-Z]/;
 const IDENT_PART = /[_a-zA-Z0-9]/;
+const MAX_PARSE_DEPTH = 128;
 
 /** Parses an expression string. Offsets in the result are relative to the start of `value`. */
 export function parseExpression(value: string): ParsedExpression {
@@ -113,7 +132,7 @@ export function parseExpression(value: string): ParsedExpression {
         return fail('The string is missing its closing single quote.', start, value.length);
     };
 
-    const parseAccessors = (): boolean => {
+    const parseAccessors = (depth: number): boolean => {
         for (;;) {
             if (value[pos] === '.') {
                 const start = pos;
@@ -136,7 +155,7 @@ export function parseExpression(value: string): ParsedExpression {
                 } else if (/[-0-9]/.test(value[pos] ?? '')) {
                     ok = parseNumber();
                 } else {
-                    ok = parseCall();
+                    ok = parseCall(depth + 1);
                 }
                 if (!ok) {
                     fail('Expected an index: a number, a quoted property name or an expression.', start, pos + 1);
@@ -169,7 +188,7 @@ export function parseExpression(value: string): ParsedExpression {
         return { kind: 'number', text: value.slice(start, pos), start, end: pos };
     };
 
-    const parseArgument = (): ExpressionNode | undefined => {
+    const parseArgument = (depth: number): ExpressionNode | undefined => {
         skipSpace();
         const ch = value[pos];
         if (ch === "'") {
@@ -191,12 +210,15 @@ export function parseExpression(value: string): ParsedExpression {
                     return { kind: 'boolean', text: word[1], start, end: pos };
                 }
             }
-            return parseCall();
+            return parseCall(depth + 1);
         }
         return fail('Expected an argument: a function call, a quoted string, a number or a boolean.');
     };
 
-    function parseCall(): CallNode | undefined {
+    function parseCall(depth: number): CallNode | undefined {
+        if (depth > MAX_PARSE_DEPTH) {
+            return fail(`Expression exceeds maximum nesting depth of ${MAX_PARSE_DEPTH}.`);
+        }
         skipSpace();
         const start = pos;
         const identifier = parseIdentifier();
@@ -216,7 +238,7 @@ export function parseExpression(value: string): ParsedExpression {
             pos++;
         } else {
             for (;;) {
-                const argument = parseArgument();
+                const argument = parseArgument(depth);
                 if (!argument) {
                     return undefined;
                 }
@@ -233,7 +255,7 @@ export function parseExpression(value: string): ParsedExpression {
                 return fail(`Expected ',' or ')' in the arguments of '${identifier.name}'.`);
             }
         }
-        if (!parseAccessors()) {
+        if (!parseAccessors(depth)) {
             return undefined;
         }
         call.end = pos;
@@ -244,7 +266,7 @@ export function parseExpression(value: string): ParsedExpression {
         return { calls, errors };
     }
     pos = 1;
-    const root = parseCall();
+    const root = parseCall(1);
     if (root) {
         skipSpace();
         if (pos >= value.length) {
@@ -423,4 +445,332 @@ export function syntaxParameters(syntax: string): { label: string; range: Offset
     }
     push(close);
     return result;
+}
+
+export type ExpressionHighlightKind =
+    | 'bracket'
+    | 'paren'
+    | 'comma'
+    | 'dot'
+    | 'namespace'
+    | 'function'
+    | 'property'
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'other';
+
+export interface ExpressionHighlightToken extends OffsetRange {
+    kind: ExpressionHighlightKind;
+    /** Full function name for `function` tokens, or enclosing call name for direct `string` arguments. */
+    callName?: string;
+    /** 0-based argument index when the token is a direct argument of a call. */
+    argIndex?: number;
+    /** True for the outer `[` and `]` delimiters of the expression itself. */
+    outer?: boolean;
+}
+
+/**
+ * Tokenizes a DSC expression string for syntax highlighting. Unlike {@link parseExpression}, this
+ * tolerates incomplete or malformed input so highlighting remains intact while typing.
+ */
+export function tokenizeExpression(value: string): ExpressionHighlightToken[] {
+    if (!isExpression(value)) {
+        return [];
+    }
+
+    const tokens: ExpressionHighlightToken[] = [{ kind: 'bracket', outer: true, start: 0, end: 1 }];
+    const delimiters: ('(' | '[')[] = ['['];
+    const callStack: { name: string; argIndex: number }[] = [];
+    let afterValue = false;
+    let pendingCallName: string | undefined;
+    let pos = 1;
+
+    while (pos < value.length) {
+        const ch = value[pos];
+        if (/\s/.test(ch)) {
+            pos++;
+            continue;
+        }
+
+        if (ch === "'") {
+            const start = pos;
+            pos++;
+            while (pos < value.length) {
+                if (value[pos] === "'") {
+                    if (value[pos + 1] === "'") {
+                        pos += 2;
+                        continue;
+                    }
+                    pos++;
+                    break;
+                }
+                pos++;
+            }
+            const inCallArgs = delimiters[delimiters.length - 1] === '(' && callStack.length > 0;
+            const frame = inCallArgs ? callStack[callStack.length - 1] : undefined;
+            tokens.push({
+                kind: 'string',
+                start,
+                end: pos,
+                callName: frame?.name,
+                argIndex: frame?.argIndex,
+            });
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '(') {
+            tokens.push({ kind: 'paren', start: pos, end: pos + 1 });
+            delimiters.push('(');
+            callStack.push({ name: pendingCallName ?? '', argIndex: 0 });
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ')') {
+            tokens.push({ kind: 'paren', start: pos, end: pos + 1 });
+            const openParen = delimiters.lastIndexOf('(');
+            if (openParen >= 0) {
+                delimiters.splice(openParen, delimiters.length - openParen);
+                if (callStack.length > 0) {
+                    callStack.pop();
+                }
+            }
+            pos++;
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '[') {
+            tokens.push({ kind: 'bracket', outer: false, start: pos, end: pos + 1 });
+            delimiters.push('[');
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ']') {
+            const openBracket = delimiters.lastIndexOf('[');
+            if (openBracket === 0) {
+                tokens.push({ kind: 'bracket', outer: true, start: pos, end: pos + 1 });
+                break;
+            }
+            if (openBracket > 0) {
+                delimiters.splice(openBracket, delimiters.length - openBracket);
+            }
+            tokens.push({ kind: 'bracket', outer: false, start: pos, end: pos + 1 });
+            pos++;
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === ',') {
+            tokens.push({ kind: 'comma', start: pos, end: pos + 1 });
+            if (delimiters[delimiters.length - 1] === '(' && callStack.length > 0) {
+                callStack[callStack.length - 1].argIndex++;
+            }
+            pos++;
+            afterValue = false;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (ch === '.' && afterValue) {
+            tokens.push({ kind: 'dot', start: pos, end: pos + 1 });
+            pos++;
+            const propStart = pos;
+            while (pos < value.length && /[a-zA-Z0-9_-]/.test(value[pos])) {
+                pos++;
+            }
+            if (pos > propStart) {
+                tokens.push({ kind: 'property', start: propStart, end: pos });
+                afterValue = true;
+            }
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (!afterValue && ((ch >= '0' && ch <= '9') || (ch === '-' && /[0-9]/.test(value[pos + 1] ?? '')))) {
+            const start = pos;
+            if (ch === '-') {
+                pos++;
+            }
+            while (pos < value.length && /[0-9]/.test(value[pos])) {
+                pos++;
+            }
+            tokens.push({ kind: 'number', start, end: pos });
+            afterValue = true;
+            pendingCallName = undefined;
+            continue;
+        }
+
+        if (!afterValue && IDENT_START.test(ch)) {
+            const start = pos;
+            while (pos < value.length && IDENT_PART.test(value[pos])) {
+                pos++;
+            }
+            if (value[pos] === '.' && /[a-zA-Z0-9]/.test(value[pos + 1] ?? '')) {
+                const dot = pos;
+                let memberEnd = dot + 1;
+                while (memberEnd < value.length && /[a-zA-Z0-9]/.test(value[memberEnd])) {
+                    memberEnd++;
+                }
+                let lookahead = memberEnd;
+                while (lookahead < value.length && /\s/.test(value[lookahead])) {
+                    lookahead++;
+                }
+                if (value[lookahead] === '(') {
+                    const fullName = value.slice(start, memberEnd);
+                    tokens.push({ kind: 'namespace', start, end: dot });
+                    tokens.push({ kind: 'dot', start: dot, end: dot + 1 });
+                    tokens.push({ kind: 'function', start: dot + 1, end: memberEnd, callName: fullName });
+                    pos = memberEnd;
+                    pendingCallName = fullName;
+                    afterValue = false;
+                    continue;
+                }
+            }
+
+            const ident = value.slice(start, pos);
+            if (ident === 'true' || ident === 'false') {
+                let lookahead = pos;
+                while (lookahead < value.length && /\s/.test(value[lookahead])) {
+                    lookahead++;
+                }
+                if (value[lookahead] !== '(') {
+                    tokens.push({ kind: 'boolean', start, end: pos });
+                    afterValue = true;
+                    pendingCallName = undefined;
+                    continue;
+                }
+            }
+
+            tokens.push({ kind: 'function', start, end: pos, callName: ident });
+            pendingCallName = ident;
+            afterValue = false;
+            continue;
+        }
+
+        const start = pos;
+        pos++;
+        while (pos < value.length && !/[\s'"()[\],._a-zA-Z0-9-]/.test(value[pos])) {
+            pos++;
+        }
+        tokens.push({ kind: 'other', start, end: pos });
+        afterValue = false;
+        pendingCallName = undefined;
+    }
+
+    return tokens;
+}
+
+function validOffset(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Converts a server-parsed {@link ExpressionParseResult} (from `dsc server`'s `parse_expression`)
+ * into a {@link ParsedExpression} usable by diagnostics and hover.
+ */
+export function fromServerAst(result: ExpressionParseResult): ParsedExpression {
+    const calls: CallNode[] = [];
+    const errors: ExpressionError[] = Array.isArray(result.errors)
+        ? result.errors
+            .filter(
+                error => !!error
+                    && typeof error === 'object'
+                    && typeof error.message === 'string'
+                    && validOffset(error.start)
+                    && validOffset(error.end),
+            )
+            .map(error => ({
+                message: error.message,
+                start: error.start,
+                end: Math.max(error.end, error.start),
+            }))
+        : [];
+
+    const convert = (node: unknown, depth: number): ExpressionNode | undefined => {
+        if (depth > MAX_PARSE_DEPTH || !node || typeof node !== 'object') {
+            return undefined;
+        }
+        const candidate = node as ServerExpressionNode;
+        if (!validOffset(candidate.start) || !validOffset(candidate.end)) {
+            return undefined;
+        }
+        switch (candidate.kind) {
+            case 'call': {
+                if (
+                    typeof candidate.name !== 'string'
+                    || !candidate.nameSpan
+                    || !validOffset(candidate.nameSpan.start)
+                    || !validOffset(candidate.nameSpan.end)
+                    || !Array.isArray(candidate.args)
+                ) {
+                    return undefined;
+                }
+                const namespace = typeof candidate.namespace === 'string' && candidate.namespace.length > 0 ? candidate.namespace : undefined;
+                const fullName = namespace ? `${namespace}.${candidate.name}` : candidate.name;
+                const call: CallNode = {
+                    kind: 'call',
+                    name: fullName,
+                    nameRange: {
+                        start: namespace ? candidate.start : candidate.nameSpan.start,
+                        end: candidate.nameSpan.end,
+                    },
+                    args: [],
+                    start: candidate.start,
+                    end: candidate.end,
+                };
+                calls.push(call);
+                for (const arg of candidate.args) {
+                    const converted = convert(arg, depth + 1);
+                    if (converted) {
+                        call.args.push(converted);
+                    }
+                }
+                return call;
+            }
+            case 'memberAccess': {
+                const target = convert(candidate.target, depth + 1);
+                return target
+                    ? { ...target, end: Math.max(target.end, candidate.end) }
+                    : undefined;
+            }
+            case 'indexAccess': {
+                const target = convert(candidate.target, depth + 1);
+                convert(candidate.index, depth + 1);
+                return target
+                    ? { ...target, end: Math.max(target.end, candidate.end) }
+                    : undefined;
+            }
+            case 'string':
+                return typeof candidate.value === 'string'
+                    ? { kind: 'string', value: candidate.value, start: candidate.start, end: candidate.end }
+                    : undefined;
+            case 'number':
+                return typeof candidate.value === 'number' && Number.isFinite(candidate.value)
+                    ? { kind: 'number', text: String(candidate.value), start: candidate.start, end: candidate.end }
+                    : undefined;
+            case 'boolean':
+                return typeof candidate.value === 'boolean'
+                    ? { kind: 'boolean', text: String(candidate.value), start: candidate.start, end: candidate.end }
+                    : undefined;
+            case 'error':
+                return { kind: 'number', text: '', start: candidate.start, end: candidate.end };
+            default:
+                return undefined;
+        }
+    };
+
+    const rootNode = result.ast ? convert(result.ast, 1) : undefined;
+    const root = rootNode?.kind === 'call' ? rootNode : undefined;
+    return { root, calls, errors };
 }

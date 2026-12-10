@@ -29,6 +29,8 @@ export interface Settings {
     adaptedResources: boolean;
     validate: boolean;
     codeLens: boolean;
+    semanticHighlighting: boolean;
+    parseExpressions: boolean;
     traceLevel: string;
 }
 
@@ -40,6 +42,8 @@ export function getSettings(): Settings {
         adaptedResources: config.get<boolean>('discovery.adaptedResources', true),
         validate: config.get<boolean>('validation.enabled', true),
         codeLens: config.get<boolean>('codeLens.enabled', true),
+        semanticHighlighting: config.get<boolean>('semanticHighlighting.enabled', true),
+        parseExpressions: config.get<boolean>('server.parseExpressions', true),
         traceLevel: config.get<string>('run.traceLevel', 'warn'),
     };
 }

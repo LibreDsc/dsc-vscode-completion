@@ -4,6 +4,11 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Expression syntax highlighting**: Semantic syntax highlighting inside DSC expressions (`[...]`) across YAML, JSON, and JSONC configuration documents, including multiline scalars, user-defined function namespaces, and `dsc.semanticHighlighting.enabled` ([#4](https://github.com/LibreDsc/dsc-vscode-completion/pull/4))
+- **DSC server expression parsing**: Improved expression highlighting, diagnostics, and hover backed by the installed `dsc` server when supported (supporting `dsc server` on 3.3+ and `dsc mcp` on 3.2.x, kept connected for up to five minutes of idle time), controlled by `dsc.server.parseExpressions` with automatic fallback to the built-in parser when unavailable or timed out ([#4](https://github.com/LibreDsc/dsc-vscode-completion/pull/4))
+
 ## [2026.3.0] - 2026-12-04
 
 ### Fixed

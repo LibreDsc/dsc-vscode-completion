@@ -3,7 +3,18 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
-import { analyzeExpressionPrefix, isExpression, parseExpression, syntaxParameters, tokenAt } from '../src/language/expressions';
+import {
+    analyzeExpressionPrefix,
+    collectDocumentExpressions,
+    fromServerAst,
+    isExpression,
+    parseExpression,
+    syntaxParameters,
+    tokenAt,
+    tokenizeExpression,
+} from '../src/language/expressions';
+import { parse } from '../src/language/yamlDoc';
+import { ExpressionParseResult } from '../src/types';
 
 describe('Expressions', () => {
     describe('isExpression', () => {
@@ -74,6 +85,13 @@ describe('Expressions', () => {
             assert.strictEqual(parseExpression('[draft] title').errors.length, 1);
             assert.strictEqual(parseExpression("[concat('a', 'b')] trailing").errors.length, 1);
             assert.strictEqual(parseExpression("[concat('a', 'b)]").errors.length, 1);
+        });
+
+        it('rejects expressions exceeding maximum nesting depth without throwing', () => {
+            const deep = '[' + 'f('.repeat(200) + '1' + ')'.repeat(200) + ']';
+            const parsed = parseExpression(deep);
+            assert.strictEqual(parsed.errors.length, 1);
+            assert.match(parsed.errors[0].message, /maximum nesting depth/);
         });
     });
 
@@ -151,6 +169,172 @@ describe('Expressions', () => {
             );
             assert.deepStrictEqual(syntaxParameters('utcNow( [format] )').map(parameter => parameter.label), ['[format]']);
             assert.deepStrictEqual(syntaxParameters('true()'), []);
+        });
+    });
+
+    describe('tokenizeExpression', () => {
+        const tokens = (expr: string) => tokenizeExpression(expr).map(t => ({
+            kind: t.kind,
+            text: expr.slice(t.start, t.end),
+            callName: t.callName,
+            argIndex: t.argIndex,
+            outer: t.outer,
+        }));
+
+        it('returns nothing for non-expressions', () => {
+            assert.deepStrictEqual(tokenizeExpression('[[escaped]'), []);
+            assert.deepStrictEqual(tokenizeExpression('plain'), []);
+        });
+
+        it('tokenizes calls, accessors, indexers, numbers and booleans', () => {
+            const expr = "[reference(resourceId('A/B', 'c')).items[0]['k'].flag]";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text]), [
+                ['bracket', '['],
+                ['function', 'reference'],
+                ['paren', '('],
+                ['function', 'resourceId'],
+                ['paren', '('],
+                ['string', "'A/B'"],
+                ['comma', ','],
+                ['string', "'c'"],
+                ['paren', ')'],
+                ['paren', ')'],
+                ['dot', '.'],
+                ['property', 'items'],
+                ['bracket', '['],
+                ['number', '0'],
+                ['bracket', ']'],
+                ['bracket', '['],
+                ['string', "'k'"],
+                ['bracket', ']'],
+                ['dot', '.'],
+                ['property', 'flag'],
+                ['bracket', ']'],
+            ]);
+        });
+
+        it('splits user-defined function namespaces and ignores trailing text after closing bracket', () => {
+            const expr = "[Contoso.greet('you', true, -2)] trailing";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text]), [
+                ['bracket', '['],
+                ['namespace', 'Contoso'],
+                ['dot', '.'],
+                ['function', 'greet'],
+                ['paren', '('],
+                ['string', "'you'"],
+                ['comma', ','],
+                ['boolean', 'true'],
+                ['comma', ','],
+                ['number', '-2'],
+                ['paren', ')'],
+                ['bracket', ']'],
+            ]);
+        });
+
+        it('only attaches callName to direct call string arguments, not indexers', () => {
+            const expr = "[parameters(variables('a')['b'])]";
+            const stringTokens = tokens(expr).filter(t => t.kind === 'string');
+            assert.deepStrictEqual(stringTokens, [
+                { kind: 'string', text: "'a'", callName: 'variables', argIndex: 0, outer: undefined },
+                { kind: 'string', text: "'b'", callName: undefined, argIndex: undefined, outer: undefined },
+            ]);
+        });
+
+        it('tokenizes incomplete expressions while typing', () => {
+            const expr = "[concat(parameters('pre";
+            assert.deepStrictEqual(tokens(expr).map(t => [t.kind, t.text, t.callName, t.argIndex]), [
+                ['bracket', '[', undefined, undefined],
+                ['function', 'concat', 'concat', undefined],
+                ['paren', '(', undefined, undefined],
+                ['function', 'parameters', 'parameters', undefined],
+                ['paren', '(', undefined, undefined],
+                ['string', "'pre", 'parameters', 0],
+            ]);
+        });
+    });
+
+    describe('fromServerAst', () => {
+        it('converts namespaced calls, nested accessors, literals, and errors', () => {
+            const serverResult: ExpressionParseResult = {
+                isExpression: true,
+                valid: false,
+                ast: {
+                    kind: 'memberAccess',
+                    member: 'actualState',
+                    memberSpan: { start: 42, end: 53 },
+                    start: 1,
+                    end: 53,
+                    target: {
+                        kind: 'call',
+                        namespace: 'Contoso',
+                        name: 'greet',
+                        nameSpan: { start: 9, end: 14 },
+                        start: 1,
+                        end: 41,
+                        args: [
+                            {
+                                kind: 'indexAccess',
+                                start: 15,
+                                end: 33,
+                                target: {
+                                    kind: 'call',
+                                    namespace: null,
+                                    name: 'variables',
+                                    nameSpan: { start: 15, end: 24 },
+                                    start: 15,
+                                    end: 30,
+                                    args: [{ kind: 'string', value: 'arr', start: 25, end: 29 }],
+                                },
+                                index: { kind: 'number', value: 0, start: 31, end: 32 },
+                            },
+                            { kind: 'boolean', value: true, start: 35, end: 39 },
+                        ],
+                    },
+                },
+                errors: [{ message: 'Test error', code: 'syntax_error', start: 53, end: 54 }],
+            };
+
+            const converted = fromServerAst(serverResult);
+            assert.strictEqual(converted.root?.name, 'Contoso.greet');
+            assert.deepStrictEqual(converted.root?.nameRange, { start: 1, end: 14 });
+            assert.strictEqual(converted.root?.args.length, 2);
+            assert.deepStrictEqual(converted.calls.map(call => call.name), ['Contoso.greet', 'variables']);
+            assert.deepStrictEqual(converted.errors, [{ message: 'Test error', start: 53, end: 54 }]);
+        });
+
+        it('ignores malformed server AST nodes without throwing', () => {
+            const malformed = {
+                isExpression: true,
+                valid: false,
+                ast: { kind: 'call', name: 'bad', nameSpan: null, args: null, start: 1, end: 5 },
+                errors: [null, { message: 123, start: -1, end: 2 }],
+            } as unknown as ExpressionParseResult;
+            const converted = fromServerAst(malformed);
+            assert.strictEqual(converted.root, undefined);
+            assert.deepStrictEqual(converted.calls, []);
+            assert.deepStrictEqual(converted.errors, []);
+        });
+    });
+
+    describe('collectDocumentExpressions', () => {
+        it('collects unique expression strings from expression sections only', () => {
+            const parsed = parse(`
+metadata:
+  note: "[concat('ignored', 'a')]"
+variables:
+  v: "[concat('a', 'b')]"
+resources:
+  - name: one
+    type: Test/Res
+    properties:
+      a: "[concat('a', 'b')]"
+      b: "[[escaped]"
+      c: "[parameters('p')]"
+`);
+            assert.deepStrictEqual(collectDocumentExpressions(parsed), [
+                "[concat('a', 'b')]",
+                "[parameters('p')]",
+            ]);
         });
     });
 });

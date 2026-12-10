@@ -2,13 +2,15 @@
 // Licensed under the MIT License.
 
 import * as vscode from 'vscode';
-import { isJsonDocument } from '../config';
+import { getSettings, isJsonDocument } from '../config';
+import { DscLocator } from '../discovery/dscLocator';
+import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
 import { buildModel } from '../language/docModel';
-import { getHover, getSignatureHelp } from '../language/hover';
+import { expressionAt, getHover, getSignatureHelp } from '../language/hover';
 import { parse, rangeOf } from '../language/yamlDoc';
-import { Log } from '../types';
+import { ExpressionParseResult, Log } from '../types';
 
 const KINDS: Record<CompletionKind, vscode.CompletionItemKind> = {
     resource: vscode.CompletionItemKind.Class,
@@ -121,14 +123,41 @@ export class DscHoverProvider implements vscode.HoverProvider {
     constructor(
         private readonly log: Log,
         private readonly registry: ResourceRegistry,
+        private readonly locator: DscLocator,
+        private readonly bridge: DscMcpBridge,
         private readonly ensureStarted: () => void,
     ) {}
 
-    provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
+    async provideHover(
+        document: vscode.TextDocument,
+        position: vscode.Position,
+        token: vscode.CancellationToken,
+    ): Promise<vscode.Hover | undefined> {
         this.ensureStarted();
         try {
             const parsed = parse(document.getText(), isJsonDocument(document));
-            const hover = getHover(parsed, document.offsetAt(position), this.registry);
+            const offset = document.offsetAt(position);
+            let parsedExpressions: ReadonlyMap<string, ExpressionParseResult> | undefined;
+            const dscPath = getSettings().parseExpressions ? this.locator.find() : undefined;
+            const expr = dscPath ? expressionAt(parsed, offset) : undefined;
+            if (dscPath && expr) {
+                const controller = new AbortController();
+                const sub = token.onCancellationRequested(() => controller.abort());
+                try {
+                    parsedExpressions = await this.bridge.parseExpressions(dscPath, [expr], {
+                        includeTokens: false,
+                        includeAst: true,
+                        signal: controller.signal,
+                    });
+                } finally {
+                    sub.dispose();
+                }
+                if (token.isCancellationRequested) {
+                    return undefined;
+                }
+            }
+
+            const hover = getHover(parsed, offset, this.registry, parsedExpressions);
             return hover ? new vscode.Hover(new vscode.MarkdownString(hover.contents), toRange(document, hover.range)) : undefined;
         } catch (error) {
             this.log.error('Hover failed', error);

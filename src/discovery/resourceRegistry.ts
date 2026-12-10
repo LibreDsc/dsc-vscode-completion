@@ -80,6 +80,7 @@ export class ResourceRegistry implements DscKnowledge {
     private readonly listeners = new Set<() => void>();
     private readonly pendingSchemas = new Map<string, Promise<void>>();
     private readonly probed = new Set<string>();
+    private readonly bridge: DscMcpBridge;
 
     constructor(
         private readonly log: Log,
@@ -87,7 +88,10 @@ export class ResourceRegistry implements DscKnowledge {
         private readonly cli: DscCli,
         private readonly cache: PersistentCache,
         private readonly options: () => RegistryOptions,
-    ) {}
+        bridge?: DscMcpBridge,
+    ) {
+        this.bridge = bridge ?? new DscMcpBridge(log);
+    }
 
     // ------------------------------------------------------------------------
     // DscKnowledge
@@ -291,6 +295,7 @@ export class ResourceRegistry implements DscKnowledge {
     dispose(): void {
         this.disposed = true;
         this.listeners.clear();
+        void this.bridge.dispose();
     }
 
     // ------------------------------------------------------------------------
@@ -316,6 +321,7 @@ export class ResourceRegistry implements DscKnowledge {
         this.probed.clear();
         if (options.force) {
             this.mcpUnavailable = false;
+            this.bridge.reset();
         }
         this.setActivity('Listing resources');
 
@@ -422,12 +428,11 @@ export class ResourceRegistry implements DscKnowledge {
 
         const dscPath = this.locator.find();
         if (this.options().useMcp && !this.mcpUnavailable && dscPath && resources.length >= 3) {
-            const bridge = new DscMcpBridge(this.log);
             try {
-                await bridge.connect(dscPath);
+                await this.bridge.connect(dscPath);
                 const failed: ResourceInfo[] = [];
                 await this.inParallel(resources, async resource => {
-                    const detail = await bridge.showResource(resource.type);
+                    const detail = await this.bridge.showResource(resource.type);
                     if (detail?.schema && typeof detail.schema === 'object') {
                         resource.schema = detail.schema;
                         resource.schemaState = 'loaded';
@@ -440,9 +445,7 @@ export class ResourceRegistry implements DscKnowledge {
                 remaining = failed;
             } catch (error) {
                 this.mcpUnavailable = true;
-                this.log.info(`The DSC MCP server is not available (${error instanceof Error ? error.message : String(error)}); using the command line`);
-            } finally {
-                await bridge.dispose();
+                this.log.info(`The DSC server is not available (${error instanceof Error ? error.message : String(error)}); using the command line`);
             }
         }
 
