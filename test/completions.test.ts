@@ -4,7 +4,7 @@
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
 import { CompletionSpec, getCompletions, yamlScalar } from '../src/language/completions';
-import { SCHEMA_LINE, cursor, knowledge } from './helpers';
+import { SCHEMA_LINE, applyEdits, cursor, knowledge } from './helpers';
 
 function complete(marked: string, options: { isJson?: boolean; explicit?: boolean; trigger?: string } = {}): { text: string; items: CompletionSpec[] } {
     const { text, offset } = cursor(marked);
@@ -95,9 +95,27 @@ describe('Completions', () => {
             assert.deepStrictEqual(items.map(item => item.insertText), ['"yes"', '"1"', 'plain', '2']);
             assert.strictEqual(find(complete(text("[\"it's\"]", "'|'")).items, "it's").insertText, "it''s");
 
+            // The same text as a string and as a number are two values; the string is shown the way it is written.
+            const both = complete(text('["1", 1, "1", 1]', '|')).items;
+            assert.deepStrictEqual(both.map(item => [item.label, item.insertText]), [['"1"', '"1"'], ['1', '1']]);
+            assert.strictEqual(both[0].filterText, '1');
+
+            // A number is not text: picking it inside quotes that were typed replaces the quotes too.
+            for (const typed of ['"|"', "'|'", '"|']) {
+                const quoted = complete(text('[dev, 3]', typed));
+                const number = find(quoted.items, '3');
+                assert.strictEqual(applyEdits(quoted.text, [{ ...number.replace, newText: number.insertText }]).split('\n')[5], '    defaultValue: 3');
+                assert.strictEqual(number.filterText, `${typed[0]}3`);
+                const word = find(quoted.items, 'dev');
+                assert.strictEqual(quoted.text.slice(word.replace.start, word.replace.end), '');
+            }
+
             const json = (typed: string): string => `{ "parameters": { "p": { "type": "string", "allowedValues": ["dev", 3], "defaultValue": ${typed} } }, "resources": [] }`;
             assert.deepStrictEqual(complete(json('|'), { isJson: true }).items.map(item => item.insertText), ['"dev"', '3']);
             assert.strictEqual(find(complete(json('"|"'), { isJson: true }).items, 'dev').insertText, 'dev');
+            const inQuotes = complete(json('"|"'), { isJson: true });
+            const three = find(inQuotes.items, '3');
+            assert.ok(applyEdits(inQuotes.text, [{ ...three.replace, newText: three.insertText }]).includes('"defaultValue": 3 }'));
         });
 
         it('offers allowed values for the parameters of a group, and not for other things named parameters', () => {

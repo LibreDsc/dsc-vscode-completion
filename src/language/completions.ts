@@ -395,28 +395,33 @@ function parameterDefaultCompletions(ctx: CursorContext, model: DocModel, knowle
         return [];
     }
     const description = (resolved.schema?.markdownDescription as string | undefined) || resolved.schema?.description;
-    const items: CompletionSpec[] = [];
-    for (const value of allowed) {
-        // dsc compares allowed values with text and whole numbers only.
-        if (typeof value !== 'string' && !(typeof value === 'number' && Number.isInteger(value))) {
-            continue;
-        }
-        const label = typeof value === 'string' ? value : JSON.stringify(value);
-        if (items.some(item => item.label === label)) {
-            continue;
-        }
-        items.push({
-            label,
+    // dsc compares allowed values with text and whole numbers only. `"1"` and `1` are two values.
+    const values = allowed.filter((value, index): value is string | number =>
+        (typeof value === 'string' || (typeof value === 'number' && Number.isInteger(value))) && allowed.indexOf(value) === index);
+    const numbers = new Set(values.filter(value => typeof value === 'number').map(String));
+    return values.map((value, index): CompletionSpec => {
+        const item: CompletionSpec = {
+            label: String(value),
             kind: 'enum',
             detail: 'allowed value',
             documentation: description,
             insertText: scalarText(ctx, value),
             // In the order the parameter lists them.
-            sortText: String(items.length).padStart(4, '0'),
+            sortText: String(index).padStart(4, '0'),
             replace: ctx.replace,
-        });
-    }
-    return items;
+        };
+        if (typeof value === 'number' && ctx.quote) {
+            // Inside quotes it would become text. The quotes go, and are part of what was typed.
+            item.insertText = String(value);
+            item.replace = ctx.valueRange;
+            item.filterText = `${ctx.quote}${value}`;
+        } else if (typeof value === 'string' && numbers.has(value)) {
+            // The list has this text as a number as well: show the text the way it is written.
+            item.label = JSON.stringify(value);
+            item.filterText = value;
+        }
+        return item;
+    });
 }
 
 function schemaValueCompletions(ctx: CursorContext, schema: JsonSchema, root: JsonSchema, explicit: boolean): CompletionSpec[] {
