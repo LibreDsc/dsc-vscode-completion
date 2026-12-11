@@ -179,6 +179,15 @@ resources:
   - name: group
     type: Microsoft.DSC/Group
     properties:
+      variables:
+        inner: "[toLower('INNER')]"
+      functions:
+        - namespace: Nested
+          members:
+            trimmed:
+              output:
+                type: string
+                value: "[trim(' nested ')]"
       resources:
         - name: inner
           type: Microsoft.DSC.Debug/Echo
@@ -213,6 +222,9 @@ resources:
 
         it('looks inside a group in the nested document, and not at all where dsc works nothing out', () => {
             assert.deepStrictEqual(request('string(1)'), { expression: '[string(1)]', scope: ['resources', 1, 'properties'] });
+            // The variables of the group belong to the nested document as well, and its function bodies are left alone.
+            assert.deepStrictEqual(request('toLower(\'INNER\')'), { expression: "[toLower('INNER')]", scope: ['resources', 1, 'properties'] });
+            assert.strictEqual(request("trim(' nested ')"), undefined);
             // Function bodies, metadata, and resources nested in something that is not a group.
             assert.strictEqual(request('toUpper('), undefined);
             assert.strictEqual(request('toLower('), undefined);

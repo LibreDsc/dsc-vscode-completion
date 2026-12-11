@@ -5,7 +5,7 @@ import { DscKnowledge, ExpressionParseResult, JsonSchema, OffsetRange, PathSegme
 import { describeType, listProperties, requiredProperties } from '../schemaUtils';
 import { allFunctions, functionDocumentation, resourceDocumentation } from './completions';
 import { getCursorContext } from './context';
-import { DocModel, buildModel, instanceAtPath, isInstanceScope, resolveSchema } from './docModel';
+import { DocModel, buildModel, isInstanceScope, resolveSchema } from './docModel';
 import { EvaluationRequest } from './evaluation';
 import { EXPRESSION_SECTIONS, accessorAt, fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
 import { referenceTarget, referencedState, resolveAccessors } from './references';
@@ -117,32 +117,40 @@ function describeProperty(name: string, schema: JsonSchema, root: JsonSchema, re
 }
 
 /**
- * The configuration document that dsc resolves an expression at `path` in: the document itself
- * (an empty path) or the `properties` of the group it is nested in, which has parameters and
- * variables of its own. Undefined where dsc doesn't work expressions out, or where they mean
- * something else.
+ * Where the value of an expression at `path` is worked out. `scope` is the configuration document
+ * that dsc resolves it in: the document itself (an empty path) or the `properties` of the group
+ * it is in, which is a document of its own, with its own parameters, variables and functions.
+ * Undefined where dsc doesn't work expressions out, or where they mean something else.
  */
-function evaluationScope(model: DocModel, knowledge: DscKnowledge, path: PathSegment[]): PathSegment[] | undefined {
+function evaluationTarget(model: DocModel, knowledge: DscKnowledge, path: PathSegment[]): Pick<EvaluationRequest, 'scope' | 'owner'> | undefined {
     let scope: PathSegment[] = [];
-    for (let index = path.length - 2; index > 0; index--) {
-        if (path[index] !== 'properties' || path[index + 1] !== 'resources' || !isInstanceScope(model, path.slice(0, index + 2))) {
-            continue;
+    // The instances whose `properties` the path is in, innermost first.
+    const holders = model.instances
+        .filter(instance => path.length > instance.path.length + 1
+            && path[instance.path.length] === 'properties'
+            && instance.path.every((segment, index) => segment === path[index]))
+        .sort((a, b) => b.path.length - a.path.length);
+    for (const holder of holders) {
+        const properties = [...holder.path, 'properties'];
+        const kind = holder.type ? knowledge.getResource(holder.type)?.kind : undefined;
+        if (kind?.toLowerCase() === 'group') {
+            scope = properties;
+            break;
         }
-        const holder = instanceAtPath(model, path.slice(0, index));
-        const kind = holder?.type ? knowledge.getResource(holder.type)?.kind : undefined;
         // Only a group is known to hand its nested document to dsc the way it is written.
-        if (kind?.toLowerCase() !== 'group') {
+        if (path[properties.length] === 'resources' && isInstanceScope(model, [...properties, 'resources'])) {
             return undefined;
         }
-        scope = path.slice(0, index + 1);
-        break;
     }
-    const [section, , key] = path.slice(scope.length);
+    const [section, name, key] = path.slice(scope.length);
     // In `functions`, parameters() reads the arguments of the function. `metadata` is left as it is.
     if (!EXPRESSION_SECTIONS.has(String(section)) || section === 'functions' || (section === 'resources' && key === 'metadata')) {
         return undefined;
     }
-    return scope;
+    if ((section === 'parameters' || section === 'outputs') && typeof name === 'string') {
+        return { scope, owner: { kind: section === 'parameters' ? 'parameter' : 'output', name } };
+    }
+    return { scope };
 }
 
 function quoted(name: string): string {
@@ -195,7 +203,7 @@ function expressionHover(
         return undefined;
     }
 
-    const scope = evaluationScope(model, knowledge, path);
+    const target = evaluationTarget(model, knowledge, path);
 
     if (token.onName) {
         const fn = allFunctions(model, knowledge).find(candidate => candidate.name === token.call.name);
@@ -206,7 +214,7 @@ function expressionHover(
             contents: functionDocumentation(fn),
             range: toRange(token.call.nameRange),
             // The value of the call, with what is read from it: `.name` and `[index]`.
-            evaluate: scope && { expression: `[${value.slice(token.call.start, token.call.end)}]`, scope },
+            evaluate: target && { expression: `[${value.slice(token.call.start, token.call.end)}]`, ...target },
         };
     }
 
@@ -231,7 +239,7 @@ function expressionHover(
         return {
             contents: lines.join('\n\n'),
             range: argumentRange,
-            evaluate: scope && { expression: `[parameters(${quoted(parameter.name)})]`, scope, defined: { kind: 'parameter', name: parameter.name } },
+            evaluate: target && { expression: `[parameters(${quoted(parameter.name)})]`, ...target, defined: { kind: 'parameter', name: parameter.name } },
         };
     }
 
@@ -241,7 +249,7 @@ function expressionHover(
             ? {
                 contents: `**${variable.name}** — variable\n\n\`\`\`json\n${JSON.stringify(variable.value, null, 2)}\n\`\`\``,
                 range: argumentRange,
-                evaluate: scope && { expression: `[variables(${quoted(variable.name)})]`, scope, defined: { kind: 'variable', name: variable.name } },
+                evaluate: target && { expression: `[variables(${quoted(variable.name)})]`, ...target, defined: { kind: 'variable', name: variable.name } },
             }
             : undefined;
     }

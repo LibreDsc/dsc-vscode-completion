@@ -39,9 +39,11 @@ resources:
       resources: []
 `;
 
-function plan(expression: string, options: Partial<EvaluationRequest> & { values?: Record<string, unknown> } = {}): EvaluationPlan {
-    const { values, ...request } = options;
-    return planEvaluation(parse(DOC), { expression, scope: [], ...request }, values);
+type PlanOptions = Partial<EvaluationRequest> & { values?: Record<string, unknown>; text?: string };
+
+function plan(expression: string, options: PlanOptions = {}): EvaluationPlan {
+    const { values, text, ...request } = options;
+    return planEvaluation(parse(text ?? DOC), { expression, scope: [], ...request }, values);
 }
 
 function run(result: EvaluationPlan): { config: Record<string, any>; parameters?: Record<string, any> } {
@@ -78,8 +80,11 @@ describe('Expression values', () => {
 
         it('passes on the values of a parameters file for the parameters that are read', () => {
             const values = { environment: 'prod', required: 'yes', password: 'from-file', other: 1 };
-            assert.deepStrictEqual(run(plan("[variables('siteName')]", { values })).parameters, { parameters: { environment: 'prod' } });
-            assert.deepStrictEqual(run(plan("[parameters('required')]", { values })).parameters, { parameters: { required: 'yes' } });
+            // Each value is wrapped, so that an object with a `value` of its own is not taken for a wrapper.
+            assert.deepStrictEqual(run(plan("[variables('siteName')]", { values })).parameters, { parameters: { environment: { value: 'prod' } } });
+            assert.deepStrictEqual(run(plan("[parameters('required')]", { values: { required: { value: 'data' } } })).parameters, {
+                parameters: { required: { value: { value: 'data' } } },
+            });
         });
 
         it('never asks for an expression that reads a secure parameter', () => {
@@ -89,6 +94,75 @@ describe('Expression values', () => {
             }
             // Which parameter is read is worked out here, so it could be the secure one.
             assert.match(reason(plan("[parameters(variables('region'))]")), /hidden, because it could read the secure parameter `password`/);
+        });
+
+        it('recognises a secure parameter whose type is written as a YAML alias', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  secret: &secretType secureString
+parameters:
+  password:
+    type: *secretType
+    defaultValue: hunter2
+resources: []
+`;
+            assert.match(reason(plan("[parameters('password')]", { text })), /hidden, because `password` is a secure parameter/);
+        });
+
+        it('hides what is worked out inside the definition of a secure parameter or output', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  token:
+    type: secureString
+    defaultValue: "[concat('secret-', 'value')]"
+resources: []
+outputs:
+  key:
+    type: secureObject
+    value: "[createObject('k', 'v')]"
+  plain:
+    type: string
+    value: "[concat('a', 'b')]"
+`;
+            assert.match(reason(plan("[concat('secret-', 'value')]", { text, owner: { kind: 'parameter', name: 'token' } })), /hidden, because it is part of the secure parameter `token`/);
+            assert.match(reason(plan("[createObject('k', 'v')]", { text, owner: { kind: 'output', name: 'key' } })), /hidden, because it is part of the secure output `key`/);
+            run(plan("[concat('a', 'b')]", { text, owner: { kind: 'output', name: 'plain' } }));
+        });
+
+        it('does not follow the default of a parameter that a parameters file sets', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  password:
+    type: secureString
+    defaultValue: hunter2
+  message:
+    type: string
+    defaultValue: "[parameters('password')]"
+resources: []
+`;
+            assert.match(reason(plan("[parameters('message')]", { text })), /hidden/);
+            const { config, parameters } = run(plan("[parameters('message')]", { text, values: { message: 'hi' } }));
+            assert.deepStrictEqual(Object.keys(config.parameters), ['message']);
+            assert.deepStrictEqual(parameters, { parameters: { message: { value: 'hi' } } });
+        });
+
+        it('follows what every variable reads when the name of the variable is worked out', () => {
+            const text = `${SCHEMA_LINE}
+variables:
+  target: "[My.greet()]"
+  loop: "[copyIndex()]"
+functions:
+  - namespace: My
+    members:
+      greet:
+        output:
+          type: string
+          value: hi
+resources: []
+`;
+            assert.match(reason(plan("[variables(concat('tar', 'get'))]", { text })), /copy loop/);
+            const { config } = run(plan("[variables(concat('tar', 'get'))]", { text: text.replace('  loop: "[copyIndex()]"\n', '') }));
+            assert.strictEqual(config.functions[0].namespace, 'My');
         });
 
         it('says why a value is not known before the document runs', () => {
@@ -124,6 +198,10 @@ describe('Expression values', () => {
         assert.deepStrictEqual(resolvedValue(resolved({ output: null })), { found: true, value: null });
         assert.deepStrictEqual(resolvedValue(resolved({})), { found: false });
         assert.deepStrictEqual(resolvedValue('nonsense'), { found: false });
+        // dsc wraps a secure value. It should never get this far; if it does, it is not shown or kept.
+        assert.deepStrictEqual(resolvedValue(resolved({ output: { secureString: 'hunter2' } })), { found: true, secure: true });
+        assert.deepStrictEqual(resolvedValue(resolved({ output: ['a', { inner: { secureObject: { k: 'v' } } }] })), { found: true, secure: true });
+        assert.deepStrictEqual(resolvedValue(resolved({ output: { secureString: 'x', other: 1 } })), { found: true, value: { secureString: 'x', other: 1 } });
     });
 
     it('shows a short value on the line and a long one in a block', () => {

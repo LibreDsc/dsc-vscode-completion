@@ -14,7 +14,7 @@ import { ResourceRegistry } from './resourceRegistry';
 const TIMEOUT_MS = 5000;
 const MAX_CACHE_ENTRIES = 256;
 
-type Outcome = { value: unknown } | { failure: string };
+type Outcome = { value: unknown } | { failure: string } | { secure: true };
 
 /**
  * Works out the value of an expression with `dsc config resolve`, which invokes no resource and
@@ -68,6 +68,9 @@ export class ExpressionEvaluator {
         if ('failure' in outcome) {
             return `Value: ${explainFailure(outcome.failure)}`;
         }
+        if ('secure' in outcome) {
+            return 'Value: hidden, because it holds a secure value.';
+        }
         const text = describeValue(outcome.value);
         return plan.parameters && parametersFile ? `${text}\n\n*Parameters: ${path.basename(parametersFile)}*` : text;
     }
@@ -118,7 +121,7 @@ export class ExpressionEvaluator {
             try {
                 const resolved = resolvedValue(JSON.parse(result.stdout));
                 if (resolved.found) {
-                    return { value: resolved.value };
+                    return resolved.secure ? { secure: true } : { value: resolved.value };
                 }
             } catch {
                 // Not a document: dsc stopped, and said why on standard error.

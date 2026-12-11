@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse, toValue } from '../language/yamlDoc';
-import { parameterFileCandidates } from './parsers';
+import { parameterFileCandidates, parameterValues } from './parsers';
 
 /** The parameters file that sits next to a configuration document, if there is one. */
 export function findParametersFile(documentPath: string): string | undefined {
@@ -22,7 +22,5 @@ export function findParametersFile(documentPath: string): string | undefined {
 export async function readParameterValues(filePath: string): Promise<Record<string, unknown> | undefined> {
     const text = await fs.promises.readFile(filePath, 'utf-8');
     const parsed = parse(text, /\.json$/i.test(filePath));
-    const content = toValue(parsed, parsed.doc.contents);
-    const values = content && typeof content === 'object' ? (content as { parameters?: unknown }).parameters : undefined;
-    return values && typeof values === 'object' && !Array.isArray(values) ? (values as Record<string, unknown>) : undefined;
+    return parameterValues(toValue(parsed, parsed.doc.contents));
 }

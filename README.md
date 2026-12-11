@@ -45,7 +45,7 @@ Hover a function in an expression to see what that call works out to, or the nam
 - The value is worked out by `dsc config resolve`. No resource is invoked and nothing on the computer changes.
 - A parameters file next to the document is used, the same one the run commands pass along. The hover names the file when a value comes from it.
 - Some values are only known when the document runs, and the hover says so: functions such as `envvar()` and `reference()` need the computer the document runs on, `copyIndex()` differs for every iteration of a copy loop, and a parameter may have no value yet.
-- The value of a `secureString` or `secureObject` parameter is never shown, and neither is anything that reads one.
+- The value of a `secureString` or `secureObject` parameter is never shown. Neither is anything that reads one, or anything written inside the definition of a secure parameter or output.
 
 ## Command Palette
 

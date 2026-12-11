@@ -10,7 +10,7 @@
 
 import { PathSegment } from '../types';
 import { isExpression, parseExpression } from './expressions';
-import { ParsedDocument, findPair, getNode, isMap, isPair, keyOf, scalarString, toValue } from './yamlDoc';
+import { ParsedDocument, getNode, toValue } from './yamlDoc';
 
 /** What a hover wants the value of. */
 export interface EvaluationRequest {
@@ -23,6 +23,8 @@ export interface EvaluationRequest {
     scope: PathSegment[];
     /** The parameter or variable whose definition the hover shows already. */
     defined?: { kind: 'parameter' | 'variable'; name: string };
+    /** The parameter or output whose definition the expression is written in. */
+    owner?: { kind: 'parameter' | 'output'; name: string };
 }
 
 export type EvaluationPlan =
@@ -39,25 +41,18 @@ const CARRIER_TYPE = 'Microsoft.DSC.Debug/Echo';
 const MAX_VALUE_LINES = 30;
 const MAX_INLINE_LENGTH = 80;
 
-interface ScopeParameter {
-    definition: unknown;
-    type?: string;
-    hasDefault: boolean;
-    defaultValue?: unknown;
+function record(value: unknown): Record<string, unknown> | undefined {
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function entries(map: unknown): [string, unknown][] {
-    if (!isMap(map)) {
-        return [];
-    }
-    const result: [string, unknown][] = [];
-    for (const pair of map.items) {
-        const name = isPair(pair) ? keyOf(pair) : undefined;
-        if (name !== undefined) {
-            result.push([name, pair.value]);
-        }
-    }
-    return result;
+function has(object: Record<string, unknown>, name: string): boolean {
+    return Object.prototype.hasOwnProperty.call(object, name);
+}
+
+/** Whether a parameter or output is declared with a secure type. */
+function isSecure(definition: unknown): boolean {
+    const type = record(definition)?.type;
+    return typeof type === 'string' && /^secure/i.test(type);
 }
 
 /** Collects the expressions in a value, at any depth. */
@@ -88,28 +83,25 @@ function hasExpression(value: unknown): boolean {
  * @param values The values a parameters file sets, by parameter name.
  */
 export function planEvaluation(parsed: ParsedDocument, request: EvaluationRequest, values?: Record<string, unknown>): EvaluationPlan {
-    const scope = getNode(parsed, request.scope);
+    // Everything is read from the document as a plain value, with YAML aliases followed. That is
+    // what dsc is given, so what is checked here and what dsc sees can't differ.
+    const document = record(toValue(parsed, getNode(parsed, request.scope)));
     const expression = parseExpression(request.expression);
-    if (!isMap(scope) || !expression.root || expression.errors.length > 0) {
+    if (!document || !expression.root || expression.errors.length > 0) {
         return { kind: 'none' };
     }
-
-    const parameters = new Map<string, ScopeParameter>();
-    for (const [name, node] of entries(findPair(scope, 'parameters')?.value)) {
-        const defaultPair = findPair(node, 'defaultValue');
-        parameters.set(name, {
-            definition: toValue(parsed, node),
-            type: scalarString(findPair(node, 'type')?.value),
-            hasDefault: !!defaultPair,
-            defaultValue: defaultPair ? toValue(parsed, defaultPair.value) : undefined,
-        });
-    }
-    const variables = new Map<string, unknown>(
-        entries(findPair(scope, 'variables')?.value).map(([name, node]) => [name, toValue(parsed, node)]),
-    );
+    const parameters = record(document.parameters) ?? {};
+    const variables = record(document.variables) ?? {};
     // A parameters file is input for the document itself, not for the ones nested in it.
     const supplied = request.scope.length === 0 && values ? values : {};
-    const isSupplied = (name: string): boolean => Object.prototype.hasOwnProperty.call(supplied, name);
+    const isSupplied = (name: string): boolean => has(supplied, name);
+
+    // What a secure parameter or output is made of is as secret as the result.
+    const owner = request.owner;
+    const owners = owner?.kind === 'parameter' ? parameters : record(document.outputs) ?? {};
+    if (owner && has(owners, owner.name) && isSecure(owners[owner.name])) {
+        return { kind: 'unknown', reason: `hidden, because it is part of the secure ${owner.kind} \`${owner.name}\`.` };
+    }
 
     // A lambda is only a value to the function it is handed to, and its variables only exist inside it.
     const own = new Set(expression.calls.map(call => call.name));
@@ -126,6 +118,19 @@ export function planEvaluation(parsed: ParsedDocument, request: EvaluationReques
     const functions = new Set<string>();
     let computedName = false;
     const pending = [request.expression];
+    const need = (kind: 'parameters' | 'variables', name: string): void => {
+        const needed = kind === 'parameters' ? neededParameters : neededVariables;
+        if (needed.has(name)) {
+            return;
+        }
+        needed.add(name);
+        if (kind === 'variables') {
+            expressionsIn(has(variables, name) ? variables[name] : undefined, pending);
+        } else if (!isSupplied(name) && has(parameters, name)) {
+            // dsc works a default out only for a parameter that is given no value.
+            expressionsIn(record(parameters[name])?.defaultValue, pending);
+        }
+    };
     while (pending.length > 0) {
         for (const call of parseExpression(pending.pop() as string).calls) {
             functions.add(call.name);
@@ -133,36 +138,25 @@ export function planEvaluation(parsed: ParsedDocument, request: EvaluationReques
                 continue;
             }
             const argument = call.args[0];
-            if (argument?.kind !== 'string') {
+            if (argument?.kind === 'string') {
+                need(call.name, argument.value);
+            } else if (!computedName) {
+                // Which parameter or variable is read is itself worked out, so any of them could be.
                 computedName = true;
-                continue;
-            }
-            const needed = call.name === 'parameters' ? neededParameters : neededVariables;
-            if (needed.has(argument.value)) {
-                continue;
-            }
-            needed.add(argument.value);
-            if (call.name === 'parameters') {
-                expressionsIn(parameters.get(argument.value)?.defaultValue, pending);
-            } else {
-                expressionsIn(variables.get(argument.value), pending);
+                Object.keys(parameters).forEach(name => need('parameters', name));
+                Object.keys(variables).forEach(name => need('variables', name));
             }
         }
     }
-    if (computedName) {
-        // Which parameter or variable is read is itself worked out, so any of them could be.
-        parameters.forEach((_parameter, name) => neededParameters.add(name));
-        variables.forEach((_value, name) => neededVariables.add(name));
-    }
 
     // Undefined names are reported as problems in the document; there is no value to show.
-    if ([...neededParameters].some(name => !parameters.has(name)) || [...neededVariables].some(name => !variables.has(name))) {
+    if ([...neededParameters].some(name => !has(parameters, name)) || [...neededVariables].some(name => !has(variables, name))) {
         return { kind: 'none' };
     }
     if (functions.has('copyIndex')) {
         return { kind: 'unknown', reason: 'differs for every iteration of the copy loop.' };
     }
-    const secure = [...neededParameters].find(name => /^secure/i.test(parameters.get(name)?.type ?? ''));
+    const secure = [...neededParameters].find(name => isSecure(parameters[name]));
     if (secure !== undefined) {
         return {
             kind: 'unknown',
@@ -171,50 +165,68 @@ export function planEvaluation(parsed: ParsedDocument, request: EvaluationReques
                 : `hidden, because \`${secure}\` is a secure parameter.`,
         };
     }
-    const unset = [...neededParameters].find(name => !parameters.get(name)?.hasDefault && !isSupplied(name));
+    const hasDefault = (name: string): boolean => has(record(parameters[name]) ?? {}, 'defaultValue');
+    const unset = [...neededParameters].find(name => !hasDefault(name) && !isSupplied(name));
     if (unset !== undefined) {
         return { kind: 'unknown', reason: `not set. Parameter \`${unset}\` has no default value, and no parameters file sets one.` };
     }
 
     // The hover shows the definition; when that is the value, it isn't repeated.
     const defined = request.defined;
-    if (defined?.kind === 'variable' && !hasExpression(variables.get(defined.name))) {
+    if (defined?.kind === 'variable' && !hasExpression(variables[defined.name])) {
         return { kind: 'none' };
     }
-    if (defined?.kind === 'parameter' && !isSupplied(defined.name) && !hasExpression(parameters.get(defined.name)?.defaultValue)) {
+    if (defined?.kind === 'parameter' && !isSupplied(defined.name) && !hasExpression(record(parameters[defined.name])?.defaultValue)) {
         return { kind: 'none' };
     }
 
-    const config: Record<string, unknown> = { $schema: scalarString(findPair(scope, '$schema')?.value) ?? DEFAULT_SCHEMA };
     // dsc works variables out in the order they are declared; that order is kept.
-    const pick = <T>(all: Map<string, T>, needed: Set<string>, value: (item: T) => unknown): Record<string, unknown> | undefined => {
-        const picked = [...all].filter(([name]) => needed.has(name)).map(([name, item]) => [name, value(item)]);
+    const pick = (all: Record<string, unknown>, needed: Set<string>): Record<string, unknown> | undefined => {
+        const picked = Object.keys(all).filter(name => needed.has(name)).map(name => [name, all[name]]);
         return picked.length > 0 ? Object.fromEntries(picked) : undefined;
     };
-    config.parameters = pick(parameters, neededParameters, parameter => parameter.definition);
-    config.variables = pick(variables, neededVariables, value => value);
-    if ([...functions].some(name => name.includes('.'))) {
-        config.functions = toValue(parsed, findPair(scope, 'functions')?.value);
-    }
-    config.resources = [{ name: 'value', type: CARRIER_TYPE, properties: { output: request.expression } }];
+    const config: Record<string, unknown> = {
+        $schema: typeof document.$schema === 'string' ? document.$schema : DEFAULT_SCHEMA,
+        parameters: pick(parameters, neededParameters),
+        variables: pick(variables, neededVariables),
+        functions: [...functions].some(name => name.includes('.')) ? document.functions : undefined,
+        resources: [{ name: 'value', type: CARRIER_TYPE, properties: { output: request.expression } }],
+    };
 
-    const suppliedValues = [...neededParameters].filter(isSupplied).map(name => [name, supplied[name]]);
+    // dsc takes `{ value: ... }` for a wrapper when every value it is given is an object. Wrapping
+    // each one keeps a value that is such an object itself from being unwrapped.
+    const input = [...neededParameters].filter(isSupplied).map(name => [name, { value: supplied[name] }]);
     return {
         kind: 'run',
         config: JSON.stringify(config),
-        parameters: suppliedValues.length > 0 ? JSON.stringify({ parameters: Object.fromEntries(suppliedValues) }) : undefined,
+        parameters: input.length > 0 ? JSON.stringify({ parameters: Object.fromEntries(input) }) : undefined,
     };
 }
 
-/** The value in a document that dsc resolved from a plan. `found` is false when it isn't there. */
-export function resolvedValue(resolved: unknown): { found: boolean; value?: unknown } {
-    const resources = resolved && typeof resolved === 'object' ? (resolved as { resources?: unknown }).resources : undefined;
-    const properties = Array.isArray(resources) && resources[0] && typeof resources[0] === 'object'
-        ? (resources[0] as { properties?: unknown }).properties
-        : undefined;
-    return properties && typeof properties === 'object' && 'output' in properties
-        ? { found: true, value: (properties as { output: unknown }).output }
-        : { found: false };
+/** True when a value holds what dsc wraps a secure value in: `{ secureString: ... }` or `{ secureObject: ... }`. */
+function holdsSecureValue(value: unknown, depth = 0): boolean {
+    if (!value || typeof value !== 'object' || depth > 32) {
+        return false;
+    }
+    const keys = Array.isArray(value) ? [] : Object.keys(value);
+    if (keys.length === 1 && (keys[0] === 'secureString' || keys[0] === 'secureObject')) {
+        return true;
+    }
+    return Object.values(value).some(item => holdsSecureValue(item, depth + 1));
+}
+
+/**
+ * The value in a document that dsc resolved from a plan. `found` is false when it isn't there.
+ * A secure value is not handed on: `secure` is set instead. The plan keeps those away from dsc,
+ * so this only matters when that went wrong.
+ */
+export function resolvedValue(resolved: unknown): { found: boolean; value?: unknown; secure?: boolean } {
+    const resources = record(resolved)?.resources;
+    const properties = Array.isArray(resources) ? record(record(resources[0])?.properties) : undefined;
+    if (!properties || !has(properties, 'output')) {
+        return { found: false };
+    }
+    return holdsSecureValue(properties.output) ? { found: true, secure: true } : { found: true, value: properties.output };
 }
 
 /** Markdown that shows a value: on the line itself when it is short, in a block when it isn't. */

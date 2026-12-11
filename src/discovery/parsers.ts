@@ -293,6 +293,21 @@ export function mcpToolPayload(result: unknown): unknown {
     return undefined;
 }
 
+/**
+ * The values in the content of a parameters file, by parameter name. The file is read the way dsc
+ * reads it: when every entry is an object with a `value`, those are wrappers and the values are
+ * inside; otherwise every entry is the value itself.
+ */
+export function parameterValues(content: unknown): Record<string, unknown> | undefined {
+    const values = isRecord(content) ? content.parameters : undefined;
+    if (!isRecord(values)) {
+        return undefined;
+    }
+    const entries = Object.entries(values);
+    const wrapped = entries.every(([, value]) => isRecord(value) && 'value' in value);
+    return wrapped ? Object.fromEntries(entries.map(([name, value]) => [name, (value as Record<string, unknown>).value])) : values;
+}
+
 /** Candidate parameter file names next to a configuration document, most specific first. */
 export function parameterFileCandidates(fileName: string): string[] {
     const match = fileName.match(/^(.*?)\.dsc(?:\.config)?\.(ya?ml|json)$/i);
