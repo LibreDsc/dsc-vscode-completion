@@ -8,8 +8,8 @@ import * as path from 'path';
 import { describe, it } from 'mocha';
 import { normalizeFunction, bundledFunctions } from '../src/data/functions';
 import {
-    adapterForPsCache, adaptersToQuery, elevatedFromGroups, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parseJsonLines,
-    parseVersion, powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
+    adapterForPsCache, adaptersToQuery, elevatedFromGroups, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parameterValues,
+    parseJsonLines, parseVersion, powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
 } from '../src/discovery/parsers';
 import { DscLocator } from '../src/discovery/dscLocator';
 import { Log } from '../src/types';
@@ -67,6 +67,16 @@ describe('Discovery parsers', () => {
         );
         assert.strictEqual(traceMessage('ERROR the configuration is invalid'), 'the configuration is invalid');
         assert.strictEqual(traceMessage('no output'), 'no output');
+    });
+
+    it('reads the values of a parameters file the way dsc does', () => {
+        assert.deepStrictEqual(parameterValues({ parameters: { environment: 'dev', count: 2 } }), { environment: 'dev', count: 2 });
+        // Every entry has a `value`: those are wrappers.
+        assert.deepStrictEqual(parameterValues({ parameters: { environment: { value: 'dev' }, payload: { value: { a: 1 } } } }), { environment: 'dev', payload: { a: 1 } });
+        // Not every entry has one: `payload` is an object that happens to have a `value`.
+        assert.deepStrictEqual(parameterValues({ parameters: { environment: 'dev', payload: { value: 'data' } } }), { environment: 'dev', payload: { value: 'data' } });
+        assert.strictEqual(parameterValues({ parameters: ['a'] }), undefined);
+        assert.strictEqual(parameterValues('nonsense'), undefined);
     });
 
     it('reads from the groups of a Windows account whether the process is elevated', () => {

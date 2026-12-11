@@ -5,8 +5,9 @@ import { DscKnowledge, ExpressionParseResult, JsonSchema, OffsetRange, PathSegme
 import { describeType, listProperties, requiredProperties } from '../schemaUtils';
 import { allFunctions, functionDocumentation, resourceDocumentation } from './completions';
 import { getCursorContext } from './context';
-import { DocModel, buildModel, resolveSchema } from './docModel';
-import { accessorAt, fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
+import { DocModel, buildModel, isInstanceScope, resolveSchema } from './docModel';
+import { EvaluationRequest } from './evaluation';
+import { EXPRESSION_SECTIONS, accessorAt, fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
 import { referenceTarget, referencedState, resolveAccessors } from './references';
 import { ParsedDocument, isScalar, locate, rangeOf, valueOffsetMapper } from './yamlDoc';
 import type { Scalar } from 'yaml';
@@ -15,6 +16,8 @@ export interface HoverSpec {
     /** Markdown. */
     contents: string;
     range: OffsetRange;
+    /** Set when the hover is about something that has a value dsc can work out before the document runs. */
+    evaluate?: EvaluationRequest;
 }
 
 function samePath(a: PathSegment[], b: PathSegment[]): boolean {
@@ -55,7 +58,7 @@ export function getHover(
     }
     const value = located.node.value;
     if (isExpression(value)) {
-        return expressionHover(parsed, located.node, offset, model, knowledge, parsedExpressions?.get(value as string));
+        return expressionHover(parsed, located.node, offset, model, knowledge, located.path, parsedExpressions?.get(value as string));
     }
 
     const instance = model.instances.find(candidate => samePath([...candidate.path, 'type'], located.path));
@@ -113,12 +116,54 @@ function describeProperty(name: string, schema: JsonSchema, root: JsonSchema, re
     return lines.join('\n\n');
 }
 
+/**
+ * Where the value of an expression at `path` is worked out. `scope` is the configuration document
+ * that dsc resolves it in: the document itself (an empty path) or the `properties` of the group
+ * it is in, which is a document of its own, with its own parameters, variables and functions.
+ * Undefined where dsc doesn't work expressions out, or where they mean something else.
+ */
+function evaluationTarget(model: DocModel, knowledge: DscKnowledge, path: PathSegment[]): Pick<EvaluationRequest, 'scope' | 'owner'> | undefined {
+    let scope: PathSegment[] = [];
+    // The instances whose `properties` the path is in, innermost first.
+    const holders = model.instances
+        .filter(instance => path.length > instance.path.length + 1
+            && path[instance.path.length] === 'properties'
+            && instance.path.every((segment, index) => segment === path[index]))
+        .sort((a, b) => b.path.length - a.path.length);
+    for (const holder of holders) {
+        const properties = [...holder.path, 'properties'];
+        const kind = holder.type ? knowledge.getResource(holder.type)?.kind : undefined;
+        if (kind?.toLowerCase() === 'group') {
+            scope = properties;
+            break;
+        }
+        // Only a group is known to hand its nested document to dsc the way it is written.
+        if (path[properties.length] === 'resources' && isInstanceScope(model, [...properties, 'resources'])) {
+            return undefined;
+        }
+    }
+    const [section, name, key] = path.slice(scope.length);
+    // In `functions`, parameters() reads the arguments of the function. `metadata` is left as it is.
+    if (!EXPRESSION_SECTIONS.has(String(section)) || section === 'functions' || (section === 'resources' && key === 'metadata')) {
+        return undefined;
+    }
+    if ((section === 'parameters' || section === 'outputs') && typeof name === 'string') {
+        return { scope, owner: { kind: section === 'parameters' ? 'parameter' : 'output', name } };
+    }
+    return { scope };
+}
+
+function quoted(name: string): string {
+    return `'${name.replace(/'/g, "''")}'`;
+}
+
 function expressionHover(
     parsed: ParsedDocument,
     node: Scalar,
     offset: number,
     model: DocModel,
     knowledge: DscKnowledge,
+    path: PathSegment[],
     serverResult?: ExpressionParseResult,
 ): HoverSpec | undefined {
     const value = node.value as string;
@@ -158,9 +203,19 @@ function expressionHover(
         return undefined;
     }
 
+    const target = evaluationTarget(model, knowledge, path);
+
     if (token.onName) {
         const fn = allFunctions(model, knowledge).find(candidate => candidate.name === token.call.name);
-        return fn ? { contents: functionDocumentation(fn), range: toRange(token.call.nameRange) } : undefined;
+        if (!fn) {
+            return undefined;
+        }
+        return {
+            contents: functionDocumentation(fn),
+            range: toRange(token.call.nameRange),
+            // The value of the call, with what is read from it: `.name` and `[index]`.
+            evaluate: target && { expression: `[${value.slice(token.call.start, token.call.end)}]`, ...target },
+        };
     }
 
     const argument = token.argument;
@@ -181,13 +236,21 @@ function expressionHover(
         if (parameter.hasDefault) {
             lines.push(`Default: \`${JSON.stringify(parameter.defaultValue)}\``);
         }
-        return { contents: lines.join('\n\n'), range: argumentRange };
+        return {
+            contents: lines.join('\n\n'),
+            range: argumentRange,
+            evaluate: target && { expression: `[parameters(${quoted(parameter.name)})]`, ...target, defined: { kind: 'parameter', name: parameter.name } },
+        };
     }
 
     if (token.call.name === 'variables' && token.argIndex === 0) {
         const variable = model.variables.get(argument.value);
         return variable
-            ? { contents: `**${variable.name}** — variable\n\n\`\`\`json\n${JSON.stringify(variable.value, null, 2)}\n\`\`\``, range: argumentRange }
+            ? {
+                contents: `**${variable.name}** — variable\n\n\`\`\`json\n${JSON.stringify(variable.value, null, 2)}\n\`\`\``,
+                range: argumentRange,
+                evaluate: target && { expression: `[variables(${quoted(variable.name)})]`, ...target, defined: { kind: 'variable', name: variable.name } },
+            }
             : undefined;
     }
 

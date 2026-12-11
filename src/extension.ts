@@ -7,6 +7,7 @@ import { ConfigRunner, ResultDocuments } from './commands/configRunner';
 import { DOCUMENT_SELECTOR, getSettings, isDscDocument } from './config';
 import { DscCli } from './discovery/dscCli';
 import { DscLocator } from './discovery/dscLocator';
+import { ExpressionEvaluator } from './discovery/expressionEvaluator';
 import { DscMcpBridge } from './discovery/mcpBridge';
 import { PersistentCache, defaultCacheDirectory } from './discovery/persistentCache';
 import { ResourceRegistry } from './discovery/resourceRegistry';
@@ -146,7 +147,10 @@ export function activate(context: vscode.ExtensionContext): void {
             new DscCompletionProvider(log, registry, ensureStarted),
             ...DscCompletionProvider.triggerCharacters,
         ),
-        vscode.languages.registerHoverProvider(DOCUMENT_SELECTOR, new DscHoverProvider(log, registry, locator, bridge, ensureStarted)),
+        vscode.languages.registerHoverProvider(
+            DOCUMENT_SELECTOR,
+            new DscHoverProvider(log, registry, locator, bridge, new ExpressionEvaluator(log, cli, registry), ensureStarted),
+        ),
         vscode.languages.registerSignatureHelpProvider(
             DOCUMENT_SELECTOR,
             new DscSignatureHelpProvider(log, registry),

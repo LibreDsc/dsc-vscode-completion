@@ -4,6 +4,7 @@
 import * as vscode from 'vscode';
 import { getSettings, isJsonDocument } from '../config';
 import { DscLocator } from '../discovery/dscLocator';
+import { ExpressionEvaluator } from '../discovery/expressionEvaluator';
 import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
@@ -125,6 +126,7 @@ export class DscHoverProvider implements vscode.HoverProvider {
         private readonly registry: ResourceRegistry,
         private readonly locator: DscLocator,
         private readonly bridge: DscMcpBridge,
+        private readonly evaluator: ExpressionEvaluator,
         private readonly ensureStarted: () => void,
     ) {}
 
@@ -158,7 +160,20 @@ export class DscHoverProvider implements vscode.HoverProvider {
             }
 
             const hover = getHover(parsed, offset, this.registry, parsedExpressions);
-            return hover ? new vscode.Hover(new vscode.MarkdownString(hover.contents), toRange(document, hover.range)) : undefined;
+            if (!hover) {
+                return undefined;
+            }
+            let contents = hover.contents;
+            if (hover.evaluate && getSettings().hoverValues) {
+                const value = await this.evaluator.describe(parsed, hover.evaluate, document.uri.scheme === 'file' ? document.uri.fsPath : undefined);
+                if (token.isCancellationRequested) {
+                    return undefined;
+                }
+                if (value) {
+                    contents += `\n\n---\n\n${value}`;
+                }
+            }
+            return new vscode.Hover(new vscode.MarkdownString(contents), toRange(document, hover.range));
         } catch (error) {
             this.log.error('Hover failed', error);
             return undefined;

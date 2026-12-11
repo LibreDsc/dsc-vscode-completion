@@ -149,6 +149,87 @@ describe('Hover', () => {
         const { result, target } = hover(at("'prefix')", 3), false, serverMap);
         assert.strictEqual(target, "'prefix'");
         assert.ok(result?.contents.includes('Prefix for names'));
+        // The call that dsc is asked the value of is cut out of the expression by the server's ranges.
+        assert.strictEqual(hover(at('variables(\'region\')'), false, serverMap).result?.evaluate?.expression, "[variables('region')]");
+    });
+
+    describe('values', () => {
+        const VALUES = `${SCHEMA_LINE}
+parameters:
+  prefix:
+    type: string
+    defaultValue: dev
+variables:
+  site:
+    name: "[concat('web-', parameters('prefix'))]"
+functions:
+  - namespace: My
+    members:
+      greet:
+        output:
+          type: string
+          value: "[toUpper('hi')]"
+resources:
+  - name: echo
+    type: Microsoft.DSC.Debug/Echo
+    metadata:
+      note: "[toLower('KEPT')]"
+    properties:
+      output: "[length(variables('site').name)]"
+  - name: group
+    type: Microsoft.DSC/Group
+    properties:
+      variables:
+        inner: "[toLower('INNER')]"
+      functions:
+        - namespace: Nested
+          members:
+            trimmed:
+              output:
+                type: string
+                value: "[trim(' nested ')]"
+      resources:
+        - name: inner
+          type: Microsoft.DSC.Debug/Echo
+          properties:
+            output: "[string(1)]"
+  - name: adapter
+    type: Microsoft.Adapter/PowerShell
+    properties:
+      resources:
+        - name: adapted
+          type: PSDesiredStateConfiguration/Environment
+          properties:
+            Name: "[base64('x')]"
+`;
+        const request = (needle: string, shift = 1) => {
+            const index = VALUES.indexOf(needle);
+            assert.ok(index >= 0, `'${needle}' is not in the document`);
+            const { result } = hover(VALUES.slice(0, index + shift) + '|' + VALUES.slice(index + shift));
+            assert.ok(result, `Expected a hover at '${needle}'`);
+            return result.evaluate;
+        };
+
+        it('asks for the value of the call under the cursor, with what is read from it', () => {
+            assert.deepStrictEqual(request('length('), { expression: "[length(variables('site').name)]", scope: [] });
+            assert.deepStrictEqual(request("variables('site')"), { expression: "[variables('site').name]", scope: [] });
+        });
+
+        it('asks for the value of a parameter or variable and says that its definition is shown', () => {
+            assert.deepStrictEqual(request("'site')", 3), { expression: "[variables('site')]", scope: [], defined: { kind: 'variable', name: 'site' } });
+            assert.deepStrictEqual(request("'prefix')", 3), { expression: "[parameters('prefix')]", scope: [], defined: { kind: 'parameter', name: 'prefix' } });
+        });
+
+        it('looks inside a group in the nested document, and not at all where dsc works nothing out', () => {
+            assert.deepStrictEqual(request('string(1)'), { expression: '[string(1)]', scope: ['resources', 1, 'properties'] });
+            // The variables of the group belong to the nested document as well, and its function bodies are left alone.
+            assert.deepStrictEqual(request('toLower(\'INNER\')'), { expression: "[toLower('INNER')]", scope: ['resources', 1, 'properties'] });
+            assert.strictEqual(request("trim(' nested ')"), undefined);
+            // Function bodies, metadata, and resources nested in something that is not a group.
+            assert.strictEqual(request('toUpper('), undefined);
+            assert.strictEqual(request('toLower('), undefined);
+            assert.strictEqual(request('base64('), undefined);
+        });
     });
 });
 

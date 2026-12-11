@@ -4,6 +4,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Expression values on hover**: hovering a function in an expression shows what that call works out to, and hovering the name in `parameters('...')` or `variables('...')` shows the value of that parameter or variable. The value comes from `dsc config resolve` (3.4.0-preview.5 or later), which invokes no resource and changes nothing, and takes a parameters file next to the document into account. When a value can't be known before the document runs, the hover says why: functions such as `envvar()` and `reference()` need the computer the document runs on, and `copyIndex()` differs for every iteration. The value of a secure parameter, of anything that reads one, and of what a secure parameter or output is defined with is never shown. Turn it off with `dsc.hover.showValues` ([#26](https://github.com/LibreDsc/dsc-vscode-completion/issues/26))
+
 ## [2026.7.0] - 2026-12-11
 
 ### Added

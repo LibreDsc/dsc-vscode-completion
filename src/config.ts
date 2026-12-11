@@ -31,6 +31,7 @@ export interface Settings {
     codeLens: boolean;
     semanticHighlighting: boolean;
     parseExpressions: boolean;
+    hoverValues: boolean;
     traceLevel: string;
 }
 
@@ -44,6 +45,7 @@ export function getSettings(): Settings {
         codeLens: config.get<boolean>('codeLens.enabled', true),
         semanticHighlighting: config.get<boolean>('semanticHighlighting.enabled', true),
         parseExpressions: config.get<boolean>('server.parseExpressions', true),
+        hoverValues: config.get<boolean>('hover.showValues', true),
         traceLevel: config.get<string>('run.traceLevel', 'warn'),
     };
 }
