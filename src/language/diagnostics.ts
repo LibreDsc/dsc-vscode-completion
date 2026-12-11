@@ -8,7 +8,7 @@ import {
 } from '../schemaUtils';
 import { allFunctions, yamlScalar } from './completions';
 import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel';
-import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
+import { CallNode, EXPRESSION_SECTIONS, ParsedExpression, fromServerAst, isExpression, parseExpression } from './expressions';
 import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from './securityContext';
@@ -36,6 +36,15 @@ export interface DiagnosticSpec extends OffsetRange {
     fixes?: FixSpec[];
     /** Render as deprecated (struck through). */
     deprecated?: boolean;
+    /** Render as not needed (faded). */
+    unnecessary?: boolean;
+}
+
+/** The parameters or variables that expressions read. */
+interface Usage {
+    names: Set<string>;
+    /** Some name is worked out by an expression, or still being typed, so any of them could be read. */
+    computed: boolean;
 }
 
 interface Context {
@@ -50,6 +59,8 @@ interface Context {
     parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
     /** The written-out `dependsOn` entries of the instances looked at so far. */
     dependencies: Map<InstanceInfo, ResourceRef[]>;
+    /** What the expressions looked at so far read. */
+    usage: Record<'parameters' | 'variables', Usage>;
     out: DiagnosticSpec[];
 }
 
@@ -85,6 +96,7 @@ export function validate(
         eol: parsed.text.includes('\r\n') ? '\r\n' : '\n',
         parsedExpressions,
         dependencies: new Map(),
+        usage: { parameters: { names: new Set(), computed: false }, variables: { names: new Set(), computed: false } },
         out: [],
     };
 
@@ -92,6 +104,7 @@ export function validate(
     checkInstances(ctx);
     checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
+    checkUnused(ctx);
     if (host) {
         checkSecurityContext(ctx, host);
     }
@@ -718,6 +731,11 @@ function checkExpressions(ctx: Context): void {
         }
         if (isSeq(node)) {
             checkUnquotedExpression(ctx, node);
+            // What it would read once it has its quotes counts as read.
+            const unquoted = path[0] !== 'functions' ? unquotedExpression(ctx, node) : undefined;
+            if (unquoted) {
+                noteUsage(ctx, parseExpression(unquoted.source));
+            }
             return;
         }
         if (!isScalar(node) || !isExpression(node.value)) {
@@ -748,6 +766,9 @@ function checkExpressions(ctx: Context): void {
         const complete = expression.errors.length === 0;
         // Inside user-defined functions `parameters()` refers to the function's own parameters.
         const checkReferences = path[0] !== 'functions';
+        if (checkReferences) {
+            noteUsage(ctx, expression);
+        }
 
         for (const call of expression.calls) {
             const target = referenceTarget(call);
@@ -854,6 +875,103 @@ function checkExpressions(ctx: Context): void {
             }
         }
     });
+}
+
+// ----------------------------------------------------------------------------
+// Unused parameters and variables
+// ----------------------------------------------------------------------------
+
+/** Records the parameters and variables that an expression reads. */
+function noteUsage(ctx: Context, expression: ParsedExpression): void {
+    for (const call of expression.calls) {
+        if (call.name !== 'parameters' && call.name !== 'variables') {
+            continue;
+        }
+        const usage = ctx.usage[call.name];
+        const name = call.args[0];
+        if (name?.kind === 'string') {
+            usage.names.add(name.value);
+        }
+        if (name?.kind !== 'string' || expression.errors.length > 0) {
+            usage.computed = true;
+        }
+    }
+}
+
+/**
+ * Marks the parameters and variables of the document that no expression reads. They are usually
+ * a leftover, or the other end of a typo. This runs after the expressions have been looked at.
+ */
+function checkUnused(ctx: Context): void {
+    const kinds = [
+        { section: 'parameters', label: 'parameter', code: 'unusedParameter', declared: [...ctx.model.parameters.values()] },
+        { section: 'variables', label: 'variable', code: 'unusedVariable', declared: [...ctx.model.variables.values()] },
+    ] as const;
+    for (const { section, label, code, declared } of kinds) {
+        const usage = ctx.usage[section];
+        const sectionPair = findPair(ctx.parsed.doc.contents, section);
+        if (usage.computed || !sectionPair || !isMap(sectionPair.value)) {
+            continue;
+        }
+        for (const { name, pair } of declared) {
+            const range = usage.names.has(name) ? undefined : pairRange(pair);
+            if (!range) {
+                continue;
+            }
+            ctx.out.push({
+                ...range,
+                message: `${label.charAt(0).toUpperCase()}${label.slice(1)} '${name}' is never used.`,
+                severity: 'hint',
+                code,
+                unnecessary: true,
+                fixes: removeEntryFix(ctx, sectionPair, sectionPair.value, pair, `Remove ${label} '${name}'`),
+            });
+        }
+    }
+}
+
+/** From the key of a pair to the end of its value. */
+function pairRange(pair: Pair<unknown, unknown>): OffsetRange | undefined {
+    const key = rangeOf(pair.key as Node | undefined);
+    return key ? { start: key.start, end: Math.max(key.end, rangeOf(pair.value as Node | null)?.end ?? key.end) } : undefined;
+}
+
+/** The fix that takes an entry out of a top-level section such as `parameters`. */
+function removeEntryFix(ctx: Context, section: Pair<unknown, unknown>, map: YAMLMap, entry: Pair<unknown, unknown>, title: string): FixSpec[] | undefined {
+    const entries = map.items.filter(isPair);
+    const index = entries.indexOf(entry);
+    const own = pairRange(entry);
+    if (index < 0 || !own) {
+        return undefined;
+    }
+    const remove = (start: number, end: number): FixSpec[] => [{ title, edits: [{ start, end, newText: '' }] }];
+
+    if (ctx.parsed.isJson || map.flow) {
+        // One comma goes along: the one behind the entry, or the one before it when it is the last.
+        const next = index + 1 < entries.length ? pairRange(entries[index + 1]) : undefined;
+        const previous = index > 0 ? pairRange(entries[index - 1]) : undefined;
+        if (next) {
+            return remove(own.start, next.start);
+        }
+        return previous ? remove(previous.end, own.end) : remove(own.start, own.end);
+    }
+
+    // Block style: whole lines go. The only entry takes the section with it, which would be left empty.
+    const lines = ctx.parsed.lines;
+    const start = entries.length === 1 ? rangeOf(section.key as Node | undefined)?.start : own.start;
+    if (start === undefined) {
+        return undefined;
+    }
+    const first = lines.positionAt(start);
+    if (lines.lineText(first.line).slice(0, first.character).trim() !== '') {
+        return undefined;
+    }
+    const lastLine = lines.positionAt(Math.max(own.start, own.end - 1)).line;
+    if (lastLine + 1 < lines.lineCount) {
+        return remove(lines.lineStart(first.line), lines.lineStart(lastLine + 1));
+    }
+    // The last line of the document has no line break behind it; the one before the entry goes instead.
+    return remove(first.line > 0 ? lines.lineEnd(first.line - 1) : 0, lines.lineEnd(lastLine));
 }
 
 // ----------------------------------------------------------------------------

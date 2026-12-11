@@ -208,7 +208,8 @@ resources:
     });
 
     describe('expressions', () => {
-        const doc = `${SCHEMA_LINE}\nparameters:\n  prefix:\n    type: string\nvariables:\n  region: west\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
+        // The first instance reads the parameter and the variable, so that they are not reported as unused.
+        const doc = `${SCHEMA_LINE}\nparameters:\n  prefix:\n    type: string\nvariables:\n  region: west\nresources:\n  - name: uses\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[concat(parameters('prefix'), variables('region'))]"\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
 
         it('reports unknown functions on the function name', () => {
             const text = `${doc}"[concatt('a', 'b')]"\n`;
@@ -416,6 +417,112 @@ resources:
             const repaired = fixed(text, only(check(text, { isJson: true })));
             assert.deepStrictEqual(JSON.parse(repaired).resources[0].dependsOn, ["[resourceId('Microsoft.Windows/Service', 'svc')]"]);
             assert.deepStrictEqual(check(repaired, { isJson: true }), []);
+        });
+    });
+
+    describe('unused parameters and variables', () => {
+        const unused = (diagnostics: DiagnosticSpec[]): string[] =>
+            diagnostics.filter(diagnostic => diagnostic.code === 'unusedParameter' || diagnostic.code === 'unusedVariable').map(diagnostic => diagnostic.message);
+
+        it('marks a parameter and a variable that nothing reads, and removes them', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  environment:
+    type: string
+    defaultValue: dev
+  instanceCount:               # never used
+    type: int
+    defaultValue: 2
+variables:
+  unusedRegion: westeurope     # never used
+resources:
+  - name: Show
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: "[parameters('environment')]"
+`;
+            const diagnostics = check(text);
+            assert.deepStrictEqual(codes(diagnostics), ['unusedParameter', 'unusedVariable']);
+            const [parameter, variable] = diagnostics;
+            assert.strictEqual(parameter.message, "Parameter 'instanceCount' is never used.");
+            assert.strictEqual(variable.message, "Variable 'unusedRegion' is never used.");
+            // Faded, not underlined; and it is the whole definition that fades.
+            assert.deepStrictEqual([parameter.severity, parameter.unnecessary], ['hint', true]);
+            assert.strictEqual(text.slice(parameter.start, parameter.end), 'instanceCount:               # never used\n    type: int\n    defaultValue: 2');
+            assert.strictEqual(text.slice(variable.start, variable.end), 'unusedRegion: westeurope');
+
+            const withoutParameter = fixed(text, parameter);
+            assert.ok(withoutParameter.includes('    defaultValue: dev\nvariables:\n  unusedRegion'));
+            // The only variable takes the section with it, which would be left empty.
+            const clean = fixed(withoutParameter, only(check(withoutParameter)));
+            assert.ok(clean.includes('    defaultValue: dev\nresources:\n'));
+            assert.deepStrictEqual(check(clean), []);
+        });
+
+        it('counts what expressions read anywhere but in a user-defined function', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  who:
+    type: string
+    defaultValue: you
+  size:
+    type: int
+    defaultValue: "[variables('base')]"
+variables:
+  base: 1
+  label: "[concat('n-', string(parameters('size')))]"
+functions:
+  - namespace: My
+    members:
+      greet:
+        parameters:
+          - name: who
+            type: string
+        output:
+          type: string
+          value: "[concat('hi ', parameters('who'))]"
+resources: []
+outputs:
+  text:
+    type: string
+    value: "[variables('label')]"
+`;
+            // `who` is only read inside the function, where it is the function's own parameter.
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'who' is never used."]);
+        });
+
+        it('reports nothing when the name that is read is worked out or still being typed', () => {
+            const doc = (expression: string): string =>
+                `${SCHEMA_LINE}\nparameters:\n  a:\n    type: string\n    defaultValue: x\nvariables:\n  b: y\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "${expression}"\n`;
+            assert.deepStrictEqual(unused(check(doc("[concat('a', 'b')]"))), ["Parameter 'a' is never used.", "Variable 'b' is never used."]);
+            // Any parameter could be the one that is read.
+            assert.deepStrictEqual(unused(check(doc("[parameters(variables('b'))]"))), []);
+            // The name of the variable isn't finished, so the variables are not judged yet.
+            assert.deepStrictEqual(unused(check(doc("[concat(variables('"))), ["Parameter 'a' is never used."]);
+        });
+
+        it('removes an entry from JSON and flow mappings with one comma, and the last line of a document', () => {
+            const json = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                parameters: {
+                    first: { type: 'string', defaultValue: 'a' },
+                    used: { type: 'string', defaultValue: 'b' },
+                    last: { type: 'int', defaultValue: 1 },
+                },
+                resources: [{ name: 'one', type: 'Microsoft.DSC.Debug/Echo', properties: { output: "[parameters('used')]" } }],
+            }, null, 2);
+            const diagnostics = check(json, { isJson: true });
+            assert.deepStrictEqual(codes(diagnostics), ['unusedParameter', 'unusedParameter']);
+            assert.deepStrictEqual(Object.keys(JSON.parse(fixed(json, diagnostics[0])).parameters), ['used', 'last']);
+            assert.deepStrictEqual(Object.keys(JSON.parse(fixed(json, diagnostics[1])).parameters), ['first', 'used']);
+            // The lines that stay keep their indentation.
+            assert.ok(fixed(json, diagnostics[0]).includes('"parameters": {\n    "used": {'));
+
+            const flow = `${SCHEMA_LINE}\nvariables: { only: 1 }\nresources: []\n`;
+            assert.strictEqual(fixed(flow, only(check(flow))), `${SCHEMA_LINE}\nvariables: {  }\nresources: []\n`);
+
+            const tail = `${SCHEMA_LINE}\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[variables('a')]"\nvariables:\n  a: 1\n  b: 2`;
+            assert.strictEqual(fixed(tail, only(check(tail))), tail.slice(0, -'\n  b: 2'.length));
         });
     });
 

@@ -6,6 +6,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ### Added
 
+- **Unused parameters and variables**: a parameter or variable that no expression reads is shown faded, with a note that it is never used and a quick fix that removes it. Calls inside a user-defined function don't count, because `parameters()` there reads the function's own parameters. Nothing is reported when the name that is read is itself worked out by an expression ([#9](https://github.com/LibreDsc/dsc-vscode-completion/issues/9))
+
+### Added
+
 - **Allowed values for a parameter default**: the `defaultValue` of a parameter that lists `allowedValues` is completed with those values, in the order they are listed, in YAML and JSON documents and for the parameters of a group ([#13](https://github.com/LibreDsc/dsc-vscode-completion/issues/13))
 
 ## [2026.8.0] - 2026-12-11
