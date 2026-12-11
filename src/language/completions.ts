@@ -4,10 +4,10 @@
 import { DscFunction, DscKnowledge, JsonSchema, OffsetRange, PropertyInfo, ResourceInfo, isAdapterKind, isResourceKind } from '../types';
 import { alternatives, extractProperties, getSubschema, getValueCompletions, listProperties, schemaTypes } from '../schemaUtils';
 import { CursorContext, ExpressionContext, getCursorContext } from './context';
-import { DocModel, InstanceInfo, ResolvedSchema, buildModel, instanceForPath, isInstanceScope, resolveSchema } from './docModel';
+import { DocModel, InstanceInfo, ResolvedSchema, buildModel, instanceAtPath, instanceForPath, isInstanceScope, resolveSchema } from './docModel';
 import { MEMBER_NAME } from './expressions';
 import { referenceTargetOfFrame, referencedState } from './references';
-import { getNode, mapKeys } from './yamlDoc';
+import { getNode, mapKeys, toValue } from './yamlDoc';
 
 export type CompletionKind = 'resource' | 'property' | 'value' | 'enum' | 'function' | 'reference' | 'snippet';
 
@@ -360,10 +360,63 @@ function valueCompletions(ctx: CursorContext, model: DocModel, knowledge: DscKno
         return resourceCompletions(ctx, instance, knowledge);
     }
 
+    const allowed = parameterDefaultCompletions(ctx, model, knowledge, resolved);
+    if (allowed.length > 0) {
+        return allowed;
+    }
+
     if (!resolved.schema) {
         return [];
     }
     return schemaValueCompletions(ctx, resolved.schema, resolved.root, explicit);
+}
+
+/**
+ * The values a parameter allows, for its `defaultValue`. The schema of a configuration document
+ * can't name them: they are in the `allowedValues` of the parameter the default belongs to.
+ */
+function parameterDefaultCompletions(ctx: CursorContext, model: DocModel, knowledge: DscKnowledge, resolved: ResolvedSchema): CompletionSpec[] {
+    const path = ctx.path;
+    const [section, , key] = path.slice(-3);
+    if (path.length < 3 || section !== 'parameters' || key !== 'defaultValue') {
+        return [];
+    }
+    // Parameters are declared by the document, and by the document nested in a group.
+    const owner = path.slice(0, -3);
+    if (owner.length > 0) {
+        const group = owner[owner.length - 1] === 'properties' ? instanceAtPath(model, owner.slice(0, -1)) : undefined;
+        const kind = group?.type ? knowledge.getResource(group.type)?.kind : undefined;
+        if (kind?.toLowerCase() !== 'group') {
+            return [];
+        }
+    }
+    const allowed = toValue(ctx.parsed, getNode(ctx.parsed, [...path.slice(0, -1), 'allowedValues']));
+    if (!Array.isArray(allowed)) {
+        return [];
+    }
+    const description = (resolved.schema?.markdownDescription as string | undefined) || resolved.schema?.description;
+    const items: CompletionSpec[] = [];
+    for (const value of allowed) {
+        // dsc compares allowed values with text and whole numbers only.
+        if (typeof value !== 'string' && !(typeof value === 'number' && Number.isInteger(value))) {
+            continue;
+        }
+        const label = typeof value === 'string' ? value : JSON.stringify(value);
+        if (items.some(item => item.label === label)) {
+            continue;
+        }
+        items.push({
+            label,
+            kind: 'enum',
+            detail: 'allowed value',
+            documentation: description,
+            insertText: scalarText(ctx, value),
+            // In the order the parameter lists them.
+            sortText: String(items.length).padStart(4, '0'),
+            replace: ctx.replace,
+        });
+    }
+    return items;
 }
 
 function schemaValueCompletions(ctx: CursorContext, schema: JsonSchema, root: JsonSchema, explicit: boolean): CompletionSpec[] {
