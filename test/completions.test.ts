@@ -4,7 +4,7 @@
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
 import { CompletionSpec, getCompletions, yamlScalar } from '../src/language/completions';
-import { SCHEMA_LINE, cursor, knowledge } from './helpers';
+import { SCHEMA_LINE, applyEdits, cursor, knowledge } from './helpers';
 
 function complete(marked: string, options: { isJson?: boolean; explicit?: boolean; trigger?: string } = {}): { text: string; items: CompletionSpec[] } {
     const { text, offset } = cursor(marked);
@@ -75,6 +75,54 @@ describe('Completions', () => {
             const { items } = complete(`${SCHEMA_LINE}\nparameters:\n  size:\n    type: |\nresources: []`);
             assert.ok(labels(items).includes('secureString'));
             assert.ok(labels(items).includes('int'));
+        });
+
+        it('offers the allowed values of a parameter for its default, in the order they are listed', () => {
+            const parameter = (rest: string): string => `${SCHEMA_LINE}\nparameters:\n  environment:\n    type: string\n${rest}\nresources: []`;
+            const listed = '    allowedValues: [test, prod, dev]';
+            assert.deepStrictEqual(labels(complete(parameter(`${listed}\n    defaultValue: |`)).items), ['test', 'prod', 'dev']);
+            // Typing the space after the colon opens the list, and the list may come after the default.
+            assert.deepStrictEqual(labels(complete(parameter(`${listed}\n    defaultValue: |`), { trigger: ' ' }).items), ['test', 'prod', 'dev']);
+            assert.deepStrictEqual(labels(complete(parameter(`    defaultValue: |\n${listed}`)).items), ['test', 'prod', 'dev']);
+            // Without allowed values there is nothing to offer, as before.
+            assert.deepStrictEqual(complete(parameter('    defaultValue: |'), { trigger: ' ' }).items, []);
+        });
+
+        it('writes an allowed value the way the default needs it', () => {
+            const text = (list: string, typed: string): string => `${SCHEMA_LINE}\nparameters:\n  p:\n    type: string\n    allowedValues: ${list}\n    defaultValue: ${typed}\nresources: []`;
+            // Text that YAML would read as something else is quoted; a whole number stays a number.
+            const { items } = complete(text('["yes", "1", plain, 2, 2.5, true, {a: 1}, plain]', '|'));
+            assert.deepStrictEqual(items.map(item => item.insertText), ['"yes"', '"1"', 'plain', '2']);
+            assert.strictEqual(find(complete(text("[\"it's\"]", "'|'")).items, "it's").insertText, "it''s");
+
+            // The same text as a string and as a number are two values; the string is shown the way it is written.
+            const both = complete(text('["1", 1, "1", 1]', '|')).items;
+            assert.deepStrictEqual(both.map(item => [item.label, item.insertText]), [['"1"', '"1"'], ['1', '1']]);
+            assert.strictEqual(both[0].filterText, '1');
+
+            // A number is not text: picking it inside quotes that were typed replaces the quotes too.
+            for (const typed of ['"|"', "'|'", '"|']) {
+                const quoted = complete(text('[dev, 3]', typed));
+                const number = find(quoted.items, '3');
+                assert.strictEqual(applyEdits(quoted.text, [{ ...number.replace, newText: number.insertText }]).split('\n')[5], '    defaultValue: 3');
+                assert.strictEqual(number.filterText, `${typed[0]}3`);
+                const word = find(quoted.items, 'dev');
+                assert.strictEqual(quoted.text.slice(word.replace.start, word.replace.end), '');
+            }
+
+            const json = (typed: string): string => `{ "parameters": { "p": { "type": "string", "allowedValues": ["dev", 3], "defaultValue": ${typed} } }, "resources": [] }`;
+            assert.deepStrictEqual(complete(json('|'), { isJson: true }).items.map(item => item.insertText), ['"dev"', '3']);
+            assert.strictEqual(find(complete(json('"|"'), { isJson: true }).items, 'dev').insertText, 'dev');
+            const inQuotes = complete(json('"|"'), { isJson: true });
+            const three = find(inQuotes.items, '3');
+            assert.ok(applyEdits(inQuotes.text, [{ ...three.replace, newText: three.insertText }]).includes('"defaultValue": 3 }'));
+        });
+
+        it('offers allowed values for the parameters of a group, and not for other things named parameters', () => {
+            const nested = (type: string, key: string): string => `${HEAD}  - name: a\n    type: ${type}\n    properties:\n      ${key}:\n        p:\n          allowedValues: [dev, prod]\n          defaultValue: |`;
+            assert.deepStrictEqual(labels(complete(nested('Microsoft.DSC/Group', 'parameters')).items), ['dev', 'prod']);
+            assert.deepStrictEqual(complete(nested('Microsoft.DSC.Debug/Echo', 'parameters')).items, []);
+            assert.deepStrictEqual(complete(nested('Microsoft.DSC/Group', 'variables')).items, []);
         });
 
         it('offers directive keys inside an instance', () => {

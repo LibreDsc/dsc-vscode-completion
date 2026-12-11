@@ -4,6 +4,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Allowed values for a parameter default**: the `defaultValue` of a parameter that lists `allowedValues` is completed with those values, in the order they are listed, in YAML and JSON documents and for the parameters of a group ([#13](https://github.com/LibreDsc/dsc-vscode-completion/issues/13))
+
 ## [2026.8.0] - 2026-12-11
 
 ### Added
