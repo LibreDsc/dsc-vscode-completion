@@ -15,7 +15,7 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines. After `reference(resourceId(...)).` the properties of the referenced resource are completed
 - **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear. Expressions are checked against the document: arguments of a kind the function doesn't accept, properties a referenced resource doesn't define, and a `reference()` to an instance that is missing from `dependsOn`. Paths in `Microsoft.DSC/Include` (`configurationFile` and `parametersFile`) are checked for missing files and paths that traverse above the document's folder. A `securityContext` that VS Code doesn't run in is marked
 - **Document links**: Ctrl+click (Cmd+click on macOS) `configurationFile` and `parametersFile` in `Microsoft.DSC/Include` instances to open existing included files resolved relative to the document's folder
-- **Hover**: Documentation for properties, resource types, functions, parameters, variables and the properties read from a `reference()`
+- **Hover**: Documentation for properties, resource types, functions, parameters, variables and the properties read from a `reference()`. In an expression, the hover also shows the value that the function, parameter or variable under the cursor works out to
 - **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side. Preview the resolved document to see what parameters, expressions, copy loops and includes turn into
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
 - **YAML and JSON**: Works in `.dsc.yaml`, `.dsc.yml`, `.dsc.config.yaml`, `.dsc.config.yml`, `.dsc.json` and `.dsc.config.json` files (including JSON with comments when opened in JSONC mode)
@@ -37,6 +37,15 @@ Behind the scenes, the extension:
 5. **Stays up to date**: Refreshes in the background when the first configuration document is opened, and again when a resource manifest is added, changed or removed. Adapters are slow to answer, so they are asked again once a day or when you run `DSC: Refresh Resources`
 
 The extension does nothing until a configuration document is opened, so other YAML and JSON files are not affected.
+
+## Expression values
+
+Hover a function in an expression to see what that call works out to, or the name in `parameters('...')` or `variables('...')` to see the value of that parameter or variable. This needs `dsc` 3.4.0-preview.5 or later and can be turned off with `dsc.hover.showValues`.
+
+- The value is worked out by `dsc config resolve`. No resource is invoked and nothing on the computer changes.
+- A parameters file next to the document is used, the same one the run commands pass along. The hover names the file when a value comes from it.
+- Some values are only known when the document runs, and the hover says so: functions such as `envvar()` and `reference()` need the computer the document runs on, `copyIndex()` differs for every iteration of a copy loop, and a parameter may have no value yet.
+- The value of a `secureString` or `secureObject` parameter is never shown, and neither is anything that reads one.
 
 ## Command Palette
 
@@ -77,6 +86,7 @@ The resolved preview is read-only and is not saved to disk. It contains the valu
 | `dsc.codeLens.enabled`           | `true`  | Show the run commands above configuration documents and resource instances.                                                                      |
 | `dsc.semanticHighlighting.enabled` | `true` | Highlight DSC expressions (`[...]`) inside configuration documents. Token colors depend on your active VS Code theme and `editor.semanticHighlighting.enabled`. |
 | `dsc.server.parseExpressions`      | `true` | Ask the installed `dsc` command to parse expressions for more accurate highlighting, errors, and hover information. Falls back to the built-in parser when disabled or unavailable. |
+| `dsc.hover.showValues`           | `true`  | Show the value of an expression when hovering over a function, a parameter or a variable in it. Needs `dsc` 3.4.0-preview.5 or later.            |
 | `dsc.run.traceLevel`             | `warn`  | Trace level passed to `dsc` when running a configuration. The messages appear in the **Microsoft DSC** output channel.                           |
 
 ## Requirements

@@ -1,13 +1,13 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscCli, RunResult } from '../discovery/dscCli';
 import { DscLocator } from '../discovery/dscLocator';
-import { parameterFileCandidates, traceMessage } from '../discovery/parsers';
+import { findParametersFile } from '../discovery/parametersFile';
+import { traceMessage } from '../discovery/parsers';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { SecurityContextProbe } from '../discovery/securityContext';
 import { buildModel, instanceAtPath } from '../language/docModel';
@@ -106,14 +106,7 @@ export class ConfigRunner {
         if (buildModel(parsed, this.registry).parameters.size === 0) {
             return undefined;
         }
-        const directory = path.dirname(document.uri.fsPath);
-        for (const candidate of parameterFileCandidates(path.basename(document.uri.fsPath))) {
-            const filePath = path.join(directory, candidate);
-            if (fs.existsSync(filePath)) {
-                return filePath;
-            }
-        }
-        return undefined;
+        return findParametersFile(document.uri.fsPath);
     }
 
     private globalArgs(): string[] {

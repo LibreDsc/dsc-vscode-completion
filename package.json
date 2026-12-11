@@ -176,6 +176,11 @@
 					"default": true,
 					"markdownDescription": "Ask the installed `dsc` command to parse expressions for more accurate highlighting, errors, and hover information. Falls back to the built-in parser when disabled or unavailable."
 				},
+				"dsc.hover.showValues": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Show the value of an expression when hovering over a function, a parameter or a variable in it. The value is worked out by `dsc config resolve`, which invokes no resource and changes nothing. Needs `dsc` 3.4.0-preview.5 or later."
+				},
 				"dsc.run.traceLevel": {
 					"type": "string",
 					"enum": [
