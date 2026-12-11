@@ -3,17 +3,22 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
-import { DiagnosticSpec, validate } from '../src/language/diagnostics';
+import { DiagnosticSpec, IncludeFileChecker, validate } from '../src/language/diagnostics';
 import { SecurityHost } from '../src/language/securityContext';
 import { parse } from '../src/language/yamlDoc';
 import { ExpressionParseResult } from '../src/types';
-import { KnowledgeOptions, SCHEMA_LINE, applyEdits, knowledge } from './helpers';
+import { KnowledgeOptions, SCHEMA_LINE, applyEdits, defaultResources, knowledge, resource } from './helpers';
 
 function check(
     text: string,
-    options: KnowledgeOptions & { isJson?: boolean; parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>; host?: SecurityHost } = {},
+    options: KnowledgeOptions & {
+        isJson?: boolean;
+        parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
+        includeChecker?: IncludeFileChecker;
+        host?: SecurityHost;
+    } = {},
 ): DiagnosticSpec[] {
-    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions, options.host);
+    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions, options.includeChecker, options.host);
 }
 
 function codes(diagnostics: DiagnosticSpec[]): string[] {
@@ -471,6 +476,106 @@ resources:
             assert.deepStrictEqual(codes(diagnostics), ['enum', 'unknownProperty']);
             assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '"manual"');
             assert.ok(fixed(text, diagnostics[0]).includes('"startType": "Manual"'));
+        });
+    });
+
+    describe('include paths', () => {
+        const includeResources = [
+            ...defaultResources,
+            resource('Microsoft.DSC/Include', {
+                schema: {
+                    type: 'object',
+                    required: ['configurationFile'],
+                    properties: {
+                        configurationFile: { type: 'string' },
+                        parametersFile: { type: 'string' },
+                    },
+                    additionalProperties: false,
+                },
+            }),
+        ];
+
+        it('accepts existing included files and in-folder relative paths', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: sub/../base.dsc.yaml
+      parametersFile: base.dsc.parameters.yaml
+`;
+            const diagnostics = check(text, {
+                resources: includeResources,
+                includeChecker: { baseDir: '/configs', fileExists: () => true },
+            });
+            assert.deepStrictEqual(diagnostics, []);
+        });
+
+        it('warns when an included file does not exist', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: "missing.dsc.yaml"
+      parametersFile: existing.parameters.yaml
+`;
+            const diagnostic = only(check(text, {
+                resources: includeResources,
+                includeChecker: {
+                    baseDir: '/configs',
+                    fileExists: (_dir, rawPath) => rawPath === 'existing.parameters.yaml',
+                },
+            }));
+            assert.strictEqual(diagnostic.code, 'missingIncludeFile');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'missing.dsc.yaml');
+            assert.match(diagnostic.message, /was not found/);
+        });
+
+        it('warns when a relative include path escapes the document folder', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: ../base.dsc.yaml
+      parametersFile: sub/../../base.parameters.yaml
+`;
+            const diagnostics = check(text, { resources: includeResources });
+            assert.deepStrictEqual(codes(diagnostics), ['invalidIncludePath', 'invalidIncludePath']);
+            assert.strictEqual(diagnostics[0].severity, 'warning');
+            assert.strictEqual(diagnostics[0].message, "Include path '../base.dsc.yaml' cannot navigate above the document's folder.");
+            assert.strictEqual(text.slice(diagnostics[0].start, diagnostics[0].end), '../base.dsc.yaml');
+            assert.strictEqual(text.slice(diagnostics[1].start, diagnostics[1].end), 'sub/../../base.parameters.yaml');
+        });
+
+        it('warns without probing on UNC, device, and drive-relative include paths', () => {
+            const text = `${HEAD}  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: '\\\\server\\share\\base.dsc.yaml'
+      parametersFile: 'C:..\\secret.parameters.yaml'
+`;
+            let probed = false;
+            const diagnostics = check(text, {
+                resources: includeResources,
+                includeChecker: {
+                    baseDir: '/configs',
+                    fileExists: () => {
+                        probed = true;
+                        return true;
+                    },
+                },
+            });
+            assert.strictEqual(probed, false);
+            assert.deepStrictEqual(codes(diagnostics), ['invalidIncludePath', 'invalidIncludePath']);
+            assert.match(diagnostics[0].message, /UNC or device path/);
+            assert.match(diagnostics[1].message, /drive-relative path/);
+        });
+
+        it('skips existence checks without baseDir and skips expressions', () => {
+            const text = `${SCHEMA_LINE}\nparameters:\n  config:\n    type: string\nresources:\n  - name: Base
+    type: Microsoft.DSC/Include
+    properties:
+      configurationFile: "[parameters('config')]"
+      parametersFile: unverified.parameters.yaml
+`;
+            assert.deepStrictEqual(check(text, { resources: includeResources }), []);
         });
     });
 });
