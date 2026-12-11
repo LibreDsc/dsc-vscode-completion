@@ -7,6 +7,7 @@ All notable changes to the DSC Configuration Completion extension will be docume
 ### Added
 
 - **Include file links and validation**: `configurationFile` and `parametersFile` in `Microsoft.DSC/Include` instances become clickable links (Ctrl+click / Cmd+click) when the target file exists relative to the document's folder. Missing files, relative paths that traverse above the document's folder with `..`, and unsupported UNC, device, or drive-relative paths are reported with warnings, while expression paths (`[...]`) are skipped
+- **Security context**: a document or a resource instance that requires `securityContext: elevated` while VS Code isn't running as administrator (root on Linux and macOS), or `restricted` while it is, is marked on the `securityContext` line. The run commands, **Get state** and **Insert current state** say so before they start `dsc`, which would refuse the run, and explain how VS Code has to be started. The deprecated `metadata.Microsoft.DSC.securityContext` is checked the same way ([#28](https://github.com/LibreDsc/dsc-vscode-completion/issues/28))
 
 ## [2026.6.0] - 2026-12-10
 

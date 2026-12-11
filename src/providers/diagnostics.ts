@@ -7,6 +7,7 @@ import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscLocator } from '../discovery/dscLocator';
 import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { SecurityContextProbe } from '../discovery/securityContext';
 import { DiagnosticSpec, FixSpec, Severity, validate } from '../language/diagnostics';
 import { buildModel } from '../language/docModel';
 import { collectDocumentExpressions, isExpression } from '../language/expressions';
@@ -47,6 +48,7 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
         private readonly registry: ResourceRegistry,
         private readonly locator: DscLocator,
         private readonly bridge: DscMcpBridge,
+        private readonly securityContext: SecurityContextProbe,
         private readonly ensureStarted: () => void,
     ) {
         this.disposables.push(
@@ -133,6 +135,11 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
         }
         this.ensureStarted();
 
+        const host = await this.securityContext.get();
+        if (document.isClosed) {
+            return;
+        }
+
         const key = document.uri.toString();
         this.controllers.get(key)?.abort();
         const controller = new AbortController();
@@ -177,7 +184,7 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
                     fileExists: (_dir, rawPath) => existing.get(rawPath) === true,
                 };
             }
-            specs = validate(parsed, this.registry, parsedExpressions, includeChecker);
+            specs = validate(parsed, this.registry, parsedExpressions, includeChecker, host);
         } catch (error) {
             this.log.error(`Validation of ${document.fileName} failed`, error);
             return;

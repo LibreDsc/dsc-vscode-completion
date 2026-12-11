@@ -4,6 +4,7 @@
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
 import { DiagnosticSpec, IncludeFileChecker, validate } from '../src/language/diagnostics';
+import { SecurityHost } from '../src/language/securityContext';
 import { parse } from '../src/language/yamlDoc';
 import { ExpressionParseResult } from '../src/types';
 import { KnowledgeOptions, SCHEMA_LINE, applyEdits, defaultResources, knowledge, resource } from './helpers';
@@ -14,9 +15,10 @@ function check(
         isJson?: boolean;
         parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
         includeChecker?: IncludeFileChecker;
+        host?: SecurityHost;
     } = {},
 ): DiagnosticSpec[] {
-    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions, options.includeChecker);
+    return validate(parse(text, options.isJson ?? false), knowledge(options), options.parsedExpressions, options.includeChecker, options.host);
 }
 
 function codes(diagnostics: DiagnosticSpec[]): string[] {
@@ -414,6 +416,51 @@ resources:
             const repaired = fixed(text, only(check(text, { isJson: true })));
             assert.deepStrictEqual(JSON.parse(repaired).resources[0].dependsOn, ["[resourceId('Microsoft.Windows/Service', 'svc')]"]);
             assert.deepStrictEqual(check(repaired, { isJson: true }), []);
+        });
+    });
+
+    describe('security context', () => {
+        const user: SecurityHost = { elevated: false, account: 'administrator' };
+        const root: SecurityHost = { elevated: true, account: 'root' };
+        const marked = (text: string, host: SecurityHost | undefined): string[] =>
+            check(text, { host }).filter(diagnostic => diagnostic.code === 'securityContext').map(diagnostic => text.slice(diagnostic.start, diagnostic.end));
+
+        it('marks a document that needs an administrator when VS Code is not running as one', () => {
+            const text = `${SCHEMA_LINE}\ndirectives:\n  securityContext: elevated\nresources:\n  - name: a\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: hi\n`;
+            const diagnostic = only(check(text, { host: user }));
+            assert.strictEqual(diagnostic.code, 'securityContext');
+            assert.strictEqual(diagnostic.severity, 'information');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'securityContext: elevated');
+            assert.match(diagnostic.message, /must be run as administrator.*Start VS Code as administrator/);
+            assert.deepStrictEqual(check(text, { host: { ...user, elevated: true } }), []);
+            // Nothing is said when it isn't known how VS Code is running.
+            assert.deepStrictEqual(check(text), []);
+        });
+
+        it('checks the document and every instance on its own, in directives and in metadata', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  Microsoft.DSC:
+    securityContext: restricted
+directives:
+  securityContext: current
+resources:
+  - name: a
+    type: Microsoft.DSC.Debug/Echo
+    directives:
+      securityContext: restricted
+    properties:
+      output: hi
+  - name: b
+    type: Microsoft.DSC.Debug/Echo
+    directives:
+      securityContext: elevated
+    properties:
+      output: hi
+`;
+            assert.deepStrictEqual(marked(text, root), ['securityContext: restricted', 'securityContext: restricted']);
+            assert.match(check(text, { host: root }).filter(diagnostic => diagnostic.code === 'securityContext')[1].message, /^This instance must not be run as root/);
+            assert.deepStrictEqual(marked(text, { ...root, elevated: false }), ['securityContext: elevated']);
         });
     });
 

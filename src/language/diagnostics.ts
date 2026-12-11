@@ -11,6 +11,7 @@ import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel'
 import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
 import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
+import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from './securityContext';
 import {
     Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
 } from './yamlDoc';
@@ -56,11 +57,16 @@ export type { IncludeFileChecker } from './includePaths';
 
 const pathKey = (path: PathSegment[]): string => JSON.stringify(path);
 
+/**
+ * @param host How VS Code is running. When given, a security context the document requires and
+ * VS Code doesn't run in is reported.
+ */
 export function validate(
     parsed: ParsedDocument,
     knowledge: DscKnowledge,
     parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>,
     includeChecker?: IncludeFileChecker,
+    host?: SecurityHost,
 ): DiagnosticSpec[] {
     const root = parsed.doc.contents;
     if (!isMap(root)) {
@@ -86,6 +92,9 @@ export function validate(
     checkInstances(ctx);
     checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
+    if (host) {
+        checkSecurityContext(ctx, host);
+    }
 
     ctx.out.sort((a, b) => a.start - b.start || a.end - b.end);
     return ctx.out;
@@ -483,6 +492,26 @@ function addPropertiesBlockFix(ctx: Context, instance: InstanceInfo, names: stri
     const insertAt = lines.lineEnd(lines.positionAt(Math.max(lastRange.start, lastRange.end - 1)).line);
     const text = `${ctx.eol}${indent}properties:` + names.map(name => `${ctx.eol}${indent}  ${name}: `).join('');
     return [{ title: 'Add the required properties', edits: [{ start: insertAt, end: insertAt, newText: text }] }];
+}
+
+// ----------------------------------------------------------------------------
+// Security context
+// ----------------------------------------------------------------------------
+
+/**
+ * Marks a required security context that VS Code doesn't run in. The document is fine as it is,
+ * so this is a note and not a warning: it only says that running it from here will not work.
+ */
+function checkSecurityContext(ctx: Context, host: SecurityHost): void {
+    for (const requirement of unmetSecurityRequirements(ctx.parsed, ctx.model, host)) {
+        const subject = requirement.instance ? 'This instance' : 'This document';
+        ctx.out.push({
+            ...requirement.range,
+            message: `${securityMismatch(subject, requirement.required, host)} ${securityRemedy(requirement.required, host)} to run it from here.`,
+            severity: 'information',
+            code: 'securityContext',
+        });
+    }
 }
 
 // ----------------------------------------------------------------------------

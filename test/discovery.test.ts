@@ -8,8 +8,8 @@ import * as path from 'path';
 import { describe, it } from 'mocha';
 import { normalizeFunction, bundledFunctions } from '../src/data/functions';
 import {
-    adapterForPsCache, adaptersToQuery, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parseJsonLines, parseVersion,
-    powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
+    adapterForPsCache, adaptersToQuery, elevatedFromGroups, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parseJsonLines,
+    parseVersion, powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
 } from '../src/discovery/parsers';
 import { DscLocator } from '../src/discovery/dscLocator';
 import { Log } from '../src/types';
@@ -67,6 +67,19 @@ describe('Discovery parsers', () => {
         );
         assert.strictEqual(traceMessage('ERROR the configuration is invalid'), 'the configuration is invalid');
         assert.strictEqual(traceMessage('no output'), 'no output');
+    });
+
+    it('reads from the groups of a Windows account whether the process is elevated', () => {
+        const groups = (label: string): string => [
+            '"Everyone","Well-known group","S-1-1-0","Mandatory group, Enabled by default, Enabled group"',
+            '"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"',
+            label,
+        ].join('\r\n');
+        assert.strictEqual(elevatedFromGroups(groups('"Mandatory Label\\Medium Mandatory Level","Label","S-1-16-8192",""')), false);
+        assert.strictEqual(elevatedFromGroups(groups('"Mandatory Label\\High Mandatory Level","Label","S-1-16-12288",""')), true);
+        // The names are translated; the SID is not. Services run at the system level.
+        assert.strictEqual(elevatedFromGroups(groups('"Verbindliche Beschriftung\\Systemverbindlichkeitsstufe","Bezeichnung","S-1-16-16384",""')), true);
+        assert.strictEqual(elevatedFromGroups(groups('')), undefined);
     });
 
     describe('toResourceInfo', () => {
