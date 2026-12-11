@@ -73,6 +73,16 @@ export function traceMessage(line: string): string {
     return line.trim().replace(/^\d{4}-\d{2}-\d{2}T\S+\s+/, '').replace(/^(ERROR|WARN|INFO|DEBUG|TRACE)\s+/, '');
 }
 
+/**
+ * Whether the output of `whoami /groups` on Windows belongs to an elevated process, read from the
+ * integrity level (`S-1-16-<level>`): high and above is elevated. The SID is the same in every
+ * display language. Returns undefined when the output has no integrity level.
+ */
+export function elevatedFromGroups(output: string): boolean | undefined {
+    const levels = [...output.matchAll(/\bS-1-16-(\d+)\b/g)].map(match => Number(match[1]));
+    return levels.length > 0 ? levels.some(level => level >= 12288) : undefined;
+}
+
 function looksLikeSchema(value: unknown): value is JsonSchema {
     return isRecord(value) && ('properties' in value || 'type' in value || '$schema' in value || '$ref' in value || 'oneOf' in value || 'anyOf' in value || 'allOf' in value);
 }

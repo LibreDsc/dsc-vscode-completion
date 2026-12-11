@@ -10,6 +10,7 @@ import { DscLocator } from './discovery/dscLocator';
 import { DscMcpBridge } from './discovery/mcpBridge';
 import { PersistentCache, defaultCacheDirectory } from './discovery/persistentCache';
 import { ResourceRegistry } from './discovery/resourceRegistry';
+import { SecurityContextProbe } from './discovery/securityContext';
 import { Operation } from './language/results';
 import { Logger } from './logger';
 import { DscCodeLensProvider } from './providers/codeLens';
@@ -86,6 +87,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const locator = new DscLocator(log, () => getSettings().dscPath);
     const cli = new DscCli(locator, log);
     const bridge = new DscMcpBridge(log);
+    const securityContext = new SecurityContextProbe(log);
     const cacheDirectory = defaultCacheDirectory();
     const cache = new PersistentCache(log, cacheDirectory ? path.join(cacheDirectory, 'vscode-completion-cache.json') : undefined);
     const registry = new ResourceRegistry(
@@ -122,11 +124,11 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     };
     updateContext();
-    const diagnostics = new DscDiagnostics(log, registry, locator, bridge, ensureStarted);
+    const diagnostics = new DscDiagnostics(log, registry, locator, bridge, securityContext, ensureStarted);
     const codeLens = new DscCodeLensProvider(registry);
     const semanticTokens = new DscSemanticTokensProvider(log, registry, locator, bridge, ensureStarted);
     const results = new ResultDocuments();
-    const runner = new ConfigRunner(log, registry, cli, locator, results);
+    const runner = new ConfigRunner(log, registry, cli, locator, results, securityContext);
 
     context.subscriptions.push(
         { dispose: () => registry.dispose() },

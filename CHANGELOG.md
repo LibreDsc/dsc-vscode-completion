@@ -4,6 +4,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Security context**: a document or a resource instance that requires `securityContext: elevated` while VS Code isn't running as administrator (root on Linux and macOS), or `restricted` while it is, is marked on the `securityContext` line. The run commands, **Get state** and **Insert current state** say so before they start `dsc`, which would refuse the run, and explain how VS Code has to be started. The deprecated `metadata.Microsoft.DSC.securityContext` is checked the same way ([#28](https://github.com/LibreDsc/dsc-vscode-completion/issues/28))
+
 ## [2026.6.0] - 2026-12-10
 
 ### Added

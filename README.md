@@ -13,7 +13,7 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension for authoring [
 - **Value completion**: Contextual suggestions for property values including enums, booleans, defaults and type hints
 - **Document structure completion**: Top-level sections, resource instance keys such as `dependsOn` and `directives`, parameter types and `resourceId()` entries for `dependsOn`
 - **Expression support**: Syntax highlighting, function completion and signature help inside `[...]`, plus the parameters, variables and resource instances the document defines. After `reference(resourceId(...)).` the properties of the referenced resource are completed
-- **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear. Expressions are checked against the document: arguments of a kind the function doesn't accept, properties a referenced resource doesn't define, and a `reference()` to an instance that is missing from `dependsOn`
+- **Validation**: Unknown resource types and properties, missing required properties, invalid values, undefined parameters and variables, and invalid expressions are reported as you type, with quick fixes where the correction is clear. Expressions are checked against the document: arguments of a kind the function doesn't accept, properties a referenced resource doesn't define, and a `reference()` to an instance that is missing from `dependsOn`. A `securityContext` that VS Code doesn't run in is marked
 - **Hover**: Documentation for properties, resource types, functions, parameters, variables and the properties read from a `reference()`
 - **Run from the editor**: Get, test, preview (what-if), apply and export a configuration, and compare the result side by side. Preview the resolved document to see what parameters, expressions, copy loops and includes turn into
 - **Adapter support**: Discover and work with adapter-provided resources (PowerShell, WMI, etc.)
@@ -60,6 +60,8 @@ The run commands are also available as CodeLens links at the top of a configurat
 - **Insert current state** replaces the `properties` of the instance with its current state, which is a quick way to start from how the machine is configured today.
 
 An unsaved document is passed to `dsc` as it is on screen. If the document declares parameters and a parameters file sits next to it (`<name>.dsc.parameters.yaml` or `<name>.parameters.yaml`, also `.yml` and `.json`), that file is passed along.
+
+A document, or a single instance, can require a security context with `directives.securityContext`: `elevated` means it must be run as administrator (root on Linux and macOS), `restricted` means it must not be. `dsc` is started by VS Code and runs the same way, so when VS Code doesn't run the way the document requires, the `securityContext` line is marked and the run commands ask before they start. Start VS Code as administrator, or without administrator rights, to run such a document. `DSC: Preview Resolved Document` invokes nothing and runs either way.
 
 The resolved preview is read-only and is not saved to disk. It contains the values the document was resolved with, including those of `secureString` and `secureObject` parameters, as plain text.
 

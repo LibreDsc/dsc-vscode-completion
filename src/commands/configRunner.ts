@@ -9,10 +9,12 @@ import { DscCli, RunResult } from '../discovery/dscCli';
 import { DscLocator } from '../discovery/dscLocator';
 import { parameterFileCandidates, traceMessage } from '../discovery/parsers';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { SecurityContextProbe } from '../discovery/securityContext';
 import { buildModel, instanceAtPath } from '../language/docModel';
 import { buildPropertiesEdit, buildSingleInstanceConfig, writableState } from '../language/edits';
 import { Operation, ResultView, buildResultView, flattenResults } from '../language/results';
-import { parse } from '../language/yamlDoc';
+import { securityMismatch, securityRemedy, unmetSecurityRequirements } from '../language/securityContext';
+import { ParsedDocument, parse } from '../language/yamlDoc';
 import { Logger } from '../logger';
 import { PathSegment } from '../types';
 
@@ -63,6 +65,7 @@ export class ConfigRunner {
         private readonly cli: DscCli,
         private readonly locator: DscLocator,
         private readonly results: ResultDocuments,
+        private readonly securityContext: SecurityContextProbe,
     ) {}
 
     private async resolveDocument(target: unknown): Promise<vscode.TextDocument | undefined> {
@@ -115,6 +118,39 @@ export class ConfigRunner {
 
     private globalArgs(): string[] {
         return ['--trace-level', getSettings().traceLevel, '--trace-format', 'plaintext'];
+    }
+
+    /**
+     * Asks before a run that dsc would refuse. A document or an instance can require a security
+     * context, and dsc runs the way VS Code does. `parsed` is the document that dsc is given.
+     */
+    private async confirmSecurityContext(parsed: ParsedDocument, name: string): Promise<boolean> {
+        const host = await this.securityContext.get();
+        if (!host) {
+            return true;
+        }
+        const unmet = unmetSecurityRequirements(parsed, buildModel(parsed, this.registry), host);
+        if (unmet.length === 0) {
+            return true;
+        }
+        // Every unmet requirement asks for the same thing: the opposite of how VS Code is running.
+        const required = unmet[0].required;
+        let subject = name;
+        if (unmet.every(requirement => requirement.instance)) {
+            const instances = new Set(unmet.map(requirement => requirement.instance));
+            const label = unmet[0].instance?.name ?? unmet[0].instance?.type;
+            subject = instances.size === 1
+                ? `${label ? `'${label}'` : 'An instance'} in ${name}`
+                : `${instances.size} instances in ${name}`;
+        }
+        const message = securityMismatch(subject, required, host);
+        this.log.warn(message);
+        const choice = await vscode.window.showWarningMessage(
+            message,
+            { modal: true, detail: `dsc is started by VS Code and will refuse to run it. ${securityRemedy(required, host)} and run the command again.` },
+            'Run Anyway',
+        );
+        return choice === 'Run Anyway';
     }
 
     private async invoke(args: string[], input: string | undefined, cwd: string | undefined, title: string): Promise<Invocation | undefined> {
@@ -174,6 +210,11 @@ export class ConfigRunner {
             return;
         }
         const name = this.baseName(document);
+
+        // Resolving invokes nothing, so dsc doesn't check the security context for it.
+        if (operation !== 'resolve' && !await this.confirmSecurityContext(parse(document.getText(), isJsonDocument(document)), name)) {
+            return;
+        }
 
         if (operation === 'set') {
             const choice = await vscode.window.showWarningMessage(
@@ -286,6 +327,11 @@ export class ConfigRunner {
         const config = instance ? buildSingleInstanceConfig(parsed, instance) : undefined;
         if (!instance || !config) {
             void vscode.window.showWarningMessage('The resource instance could not be found in the document. Save or fix the document and try again.');
+            return;
+        }
+
+        // The instance is run with the directives of the document, so both can set a requirement.
+        if (!await this.confirmSecurityContext(parse(config, true), this.baseName(document))) {
             return;
         }
 
