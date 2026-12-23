@@ -1,10 +1,9 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { spawn } from 'child_process';
+import { ChildProcess, spawn } from 'child_process';
 import { normalizeFunction } from '../data/functions';
 import { DscFunction, JsonSchema, Log } from '../types';
-import { DscLocator } from './dscLocator';
 import { helpListsCommand, parseJsonLines, parseVersion } from './parsers';
 
 export interface RunOptions {
@@ -25,10 +24,22 @@ export interface RunResult {
     timedOut: boolean;
 }
 
+/** Something that knows where the dsc executable is. */
+export interface DscPathSource {
+    find(): string | undefined;
+}
+
+/** How long {@link DscCli.dispose} waits for the processes it stopped to be gone. */
+const DISPOSE_TIMEOUT_MS = 2000;
+
 /** Thin wrapper around the dsc command line. */
 export class DscCli {
+    /** The dsc processes that are running now. */
+    private readonly children = new Set<ChildProcess>();
+    private disposed = false;
+
     constructor(
-        private readonly locator: DscLocator,
+        private readonly locator: DscPathSource,
         private readonly log: Log,
     ) {}
 
@@ -39,13 +50,14 @@ export class DscCli {
                 reject(new Error('The dsc executable was not found.'));
                 return;
             }
-            if (options.signal?.aborted) {
+            if (options.signal?.aborted || this.disposed) {
                 reject(new Error('Cancelled'));
                 return;
             }
 
             this.log.debug(`Running: dsc ${args.join(' ')}`);
             const child = spawn(dscPath, args, { cwd: options.cwd, env: process.env, windowsHide: true });
+            this.children.add(child);
             const stdout: Buffer[] = [];
             let stderr = '';
             let pendingLine = '';
@@ -68,6 +80,7 @@ export class DscCli {
                     return;
                 }
                 settled = true;
+                this.children.delete(child);
                 if (timer) {
                     clearTimeout(timer);
                 }
@@ -100,6 +113,32 @@ export class DscCli {
             // Always close stdin so dsc never waits for input that isn't coming.
             child.stdin.on('error', () => undefined);
             child.stdin.end(options.input ?? '');
+        });
+    }
+
+    /**
+     * Stops every dsc process that is still running and resolves when they are gone, or after a
+     * short while when one doesn't go. Nothing is started afterwards. Without this, a process that
+     * outlives whoever started it runs on with nobody to read its answer or to time it out.
+     */
+    dispose(): Promise<void> {
+        this.disposed = true;
+        const running = [...this.children];
+        if (running.length === 0) {
+            return Promise.resolve();
+        }
+        return new Promise<void>(resolve => {
+            let left = running.length;
+            const timer = setTimeout(resolve, DISPOSE_TIMEOUT_MS);
+            for (const child of running) {
+                child.once('close', () => {
+                    if (--left === 0) {
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                });
+                child.kill();
+            }
         });
     }
 

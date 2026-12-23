@@ -3,21 +3,21 @@
 
 import * as vscode from 'vscode';
 import { isDscDocument } from '../config';
-import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { DscServer } from '../client/dscServer';
 
 /** Shows the dsc version and discovery state while a configuration document is in the editor. */
 export class DscStatusBar implements vscode.Disposable {
     private readonly item: vscode.StatusBarItem;
     private readonly disposables: vscode.Disposable[] = [];
 
-    constructor(private readonly registry: ResourceRegistry) {
+    constructor(private readonly server: DscServer) {
         this.item = vscode.window.createStatusBarItem('dsc.status', vscode.StatusBarAlignment.Right, 90);
         this.item.name = 'Microsoft DSC';
         this.item.command = 'dsc.showMenu';
         this.disposables.push(
             this.item,
             vscode.window.onDidChangeActiveTextEditor(() => this.update()),
-            this.registry.onDidChange(() => this.update()),
+            this.server.onDidChangeStatus(() => this.update()),
         );
         this.update();
     }
@@ -33,7 +33,7 @@ export class DscStatusBar implements vscode.Disposable {
             return;
         }
 
-        const status = this.registry.getStatus();
+        const status = this.server.status;
         const version = status.dscVersion ? ` ${status.dscVersion}` : '';
         const tooltip = new vscode.MarkdownString();
         tooltip.appendMarkdown('**Microsoft DSC**\n\n');
@@ -67,7 +67,7 @@ export class DscStatusBar implements vscode.Disposable {
                 tooltip.appendMarkdown(`- Executable: \`${status.dscPath}\`\n`);
             }
             if (status.lastRefresh) {
-                tooltip.appendMarkdown(`- Last refresh: ${status.lastRefresh.toLocaleTimeString()}\n`);
+                tooltip.appendMarkdown(`- Last refresh: ${new Date(status.lastRefresh).toLocaleTimeString()}\n`);
             }
         }
         tooltip.appendMarkdown('\n\nClick for DSC commands.');

@@ -28,7 +28,9 @@ This extension is an **experimental project** created to enhance the DSC authori
 
 ### How It Works
 
-Behind the scenes, the extension:
+The suggestions, checks and hover come from a language server: a separate program that the extension starts when the first configuration document is opened, and that it talks to over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). The extension itself keeps the run commands, the result views and the status bar.
+
+Behind the scenes, the language server:
 
 1. **Discovers resources**: Runs `dsc resource list` to find the resources on your system, then asks each adapter for the resources it provides
 2. **Reads schemas and parses expressions**: Takes the JSON schema from the resource manifest when it is embedded, and asks `dsc` for the rest via `dsc server` (on DSC 3.3+, falling back to `dsc mcp` on 3.2.x or `dsc resource schema` when unavailable). When supported by the installed `dsc`, `dsc server` also parses configuration expressions for highlighting, validation, and hover, automatically falling back to the built-in parser when unsupported or unavailable
@@ -36,7 +38,7 @@ Behind the scenes, the extension:
 4. **Caches the result**: Stores what it found locally for fast activation (`%LocalAppData%\dsc\vscode-completion-cache.json` on Windows, `~/.dsc/vscode-completion-cache.json` on Linux and macOS)
 5. **Stays up to date**: Refreshes in the background when the first configuration document is opened, and again when a resource manifest is added, changed or removed. Adapters are slow to answer, so they are asked again once a day or when you run `DSC: Refresh Resources`
 
-The extension does nothing until a configuration document is opened, so other YAML and JSON files are not affected.
+Neither the language server nor `dsc` is started until a configuration document is opened, so other YAML and JSON files are not affected.
 
 ## Expression values
 
@@ -138,13 +140,20 @@ The log will show:
 
 ```sh
 npm install
-npm run compile      # bundle the extension into out/
+npm run compile      # bundle the extension and the language server into out/
 npm run lint
 npm run typecheck
-npm run test:unit    # unit tests, no VS Code needed
+npm run test:unit    # unit and language server tests, no VS Code needed
 ```
 
-The language features live in `src/language` and have no dependency on the VS Code API, which is what makes them testable with plain mocha. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
+The code is in two parts that are bundled separately:
+
+- **The language server** (`src/server`, bundled as `out/server.js`) answers the editor. It is built on the language features in `src/language` and on what `src/discovery` finds out about the installed `dsc`. None of it depends on the VS Code API, which is what makes it testable with plain mocha; `test/server.test.ts` starts the server and talks to it over standard input and output.
+- **The extension** (`src/extension.ts`, bundled as `out/extension.js`) starts the server with `vscode-languageclient` and has what belongs to VS Code: the run commands (`src/commands`), the status bar (`src/ui`) and the views that show what `dsc` returned.
+
+`src/protocol.ts` lists what the two agree on beyond the protocol itself: the `dsc/status` notification, the `dsc/runContext` request, the server commands and the options a client can pass at start-up.
+
+To debug, press F5 for the extension, then run **Attach to Language Server** to step through the server. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
 
 ## Questions, Issues, and Contributions
 
