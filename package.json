@@ -2,7 +2,7 @@
 	"name": "dsc-vscode-completion-provider",
 	"displayName": "Desired State Configuration Completion",
 	"description": "IntelliSense, expression highlighting, validation and run commands for Microsoft Desired State Configuration (DSC) configuration documents.",
-	"version": "2026.9.0",
+	"version": "2026.10.0",
 	"publisher": "LibreDsc",
 	"license": "MIT",
 	"icon": "icon.png",
@@ -349,6 +349,7 @@
 		"test:unit": "mocha --exit --require ts-node/register \"test/**/*.test.ts\"",
 		"test:coverage": "c8 npm run test:unit",
 		"docs:images": "node scripts/capture-docs-images.js",
+		"docs:demo": "node scripts/capture-demo-gif.js",
 		"docs:snapshot": "node scripts/capture-playground-snapshot.js",
 		"build:playground": "node scripts/build-playground.js"
 	},

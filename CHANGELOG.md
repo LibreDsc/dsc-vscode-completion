@@ -4,6 +4,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+## [2026.10.0] - 2026-12-24
+
 ### Added
 
 - **Missing parameter values**: a run command asks for the value of every parameter that the document reads, that has no default and that the parameters file doesn't set, instead of failing with `Parameter '...' not found in context`. A parameter with `allowedValues` and a `bool` get a pick list, a `secureString` or `secureObject` a box that hides what is typed, and every answer is checked against the type and the limits of the parameter before `dsc` starts. What was entered is offered again on the next run of the document; secure values are never kept, and the log shows `***` in their place. **Get state** and **Insert current state** only ask for what the instance needs ([#27](https://github.com/LibreDsc/dsc-vscode-completion/issues/27))
