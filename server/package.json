@@ -1,6 +1,6 @@
 {
   "name": "@libredsc/dsc-language-server",
-  "version": "2026.8.0",
+  "version": "2026.9.0",
   "description": "Language server for Microsoft Desired State Configuration (DSC) configuration documents: suggestions, checks, hover and expression highlighting in any editor or agent that speaks the Language Server Protocol.",
   "license": "MIT",
   "repository": {
