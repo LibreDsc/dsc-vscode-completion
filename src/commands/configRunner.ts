@@ -3,20 +3,20 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { DscServer } from '../client/dscServer';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscCli, RunResult } from '../discovery/dscCli';
-import { DscLocator } from '../discovery/dscLocator';
 import { findParametersFile } from '../discovery/parametersFile';
 import { traceMessage } from '../discovery/parsers';
-import { ResourceRegistry } from '../discovery/resourceRegistry';
-import { SecurityContextProbe } from '../discovery/securityContext';
-import { buildModel, instanceAtPath } from '../language/docModel';
+import { knowledgeOf } from '../knowledge';
+import { buildModel, collectTypeNames, instanceAtPath } from '../language/docModel';
 import { buildPropertiesEdit, buildSingleInstanceConfig, writableState } from '../language/edits';
 import { Operation, ResultView, buildResultView, flattenResults } from '../language/results';
-import { securityMismatch, securityRemedy, unmetSecurityRequirements } from '../language/securityContext';
+import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from '../language/securityContext';
 import { ParsedDocument, parse } from '../language/yamlDoc';
 import { Logger } from '../logger';
-import { PathSegment } from '../types';
+import { ServerStatus } from '../protocol';
+import { DscKnowledge, PathSegment } from '../types';
 
 const OPERATION_TITLES: Record<Operation, string> = {
     get: 'Reading the current state',
@@ -57,33 +57,76 @@ interface Invocation {
     result: RunResult;
 }
 
-/** Runs `dsc config` operations for the document in the editor and shows what came back. */
+/** A document that is about to be run, with what the language server knows that the run needs. */
+interface Run {
+    document: vscode.TextDocument;
+    /** The resources the document uses, as the server knows them. */
+    knowledge: DscKnowledge;
+    status: ServerStatus;
+    securityHost: SecurityHost | undefined;
+}
+
+/** The document a command was started for: a code lens passes its address as text. */
+function toUri(target: unknown): vscode.Uri | undefined {
+    if (target instanceof vscode.Uri) {
+        return target;
+    }
+    if (typeof target === 'string' && target.length > 0) {
+        try {
+            return vscode.Uri.parse(target, true);
+        } catch {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Runs `dsc config` operations for the document in the editor and shows what came back. dsc is
+ * started here, by the extension; where dsc is and what the resources of the document look like
+ * comes from the language server, which found that out already.
+ */
 export class ConfigRunner {
+    private readonly cli: DscCli;
+
     constructor(
         private readonly log: Logger,
-        private readonly registry: ResourceRegistry,
-        private readonly cli: DscCli,
-        private readonly locator: DscLocator,
+        private readonly server: DscServer,
         private readonly results: ResultDocuments,
-        private readonly securityContext: SecurityContextProbe,
-    ) {}
+    ) {
+        this.cli = new DscCli({ find: () => this.server.status.dscPath }, log);
+    }
 
-    private async resolveDocument(target: unknown): Promise<vscode.TextDocument | undefined> {
-        const document = target instanceof vscode.Uri
-            ? await vscode.workspace.openTextDocument(target)
+    private async prepare(target: unknown): Promise<Run | undefined> {
+        const uri = toUri(target);
+        const document = uri
+            ? await vscode.workspace.openTextDocument(uri)
             : vscode.window.activeTextEditor?.document;
         if (!document || !isDscDocument(document)) {
             void vscode.window.showWarningMessage('Open a DSC configuration document (*.dsc.yaml, *.dsc.config.yaml or *.dsc.json) first.');
             return undefined;
         }
-        if (!this.locator.find()) {
+
+        let context;
+        try {
+            context = await this.server.runContext(collectTypeNames(parse(document.getText(), isJsonDocument(document))));
+        } catch (error) {
+            this.log.error('The DSC language server did not answer', error);
+            const choice = await vscode.window.showErrorMessage('The DSC language server is not running, so the document can\'t be run.', 'Show Log');
+            if (choice === 'Show Log') {
+                this.log.show();
+            }
+            return undefined;
+        }
+
+        if (!context.status.dscPath) {
             const choice = await vscode.window.showErrorMessage('The dsc executable was not found. Install Microsoft DSC or set dsc.path.', 'Open Settings');
             if (choice === 'Open Settings') {
                 void vscode.commands.executeCommand('workbench.action.openSettings', 'dsc.path');
             }
             return undefined;
         }
-        return document;
+        return { document, knowledge: knowledgeOf(context.resources), status: context.status, securityHost: context.securityHost };
     }
 
     private baseName(document: vscode.TextDocument): string {
@@ -98,12 +141,13 @@ export class ConfigRunner {
     }
 
     /** A parameters file that sits next to the document, used when the document declares parameters. */
-    private parametersFile(document: vscode.TextDocument): string | undefined {
+    private parametersFile(run: Run): string | undefined {
+        const document = run.document;
         if (document.uri.scheme !== 'file') {
             return undefined;
         }
         const parsed = parse(document.getText(), isJsonDocument(document));
-        if (buildModel(parsed, this.registry).parameters.size === 0) {
+        if (buildModel(parsed, run.knowledge).parameters.size === 0) {
             return undefined;
         }
         return findParametersFile(document.uri.fsPath);
@@ -117,12 +161,12 @@ export class ConfigRunner {
      * Asks before a run that dsc would refuse. A document or an instance can require a security
      * context, and dsc runs the way VS Code does. `parsed` is the document that dsc is given.
      */
-    private async confirmSecurityContext(parsed: ParsedDocument, name: string): Promise<boolean> {
-        const host = await this.securityContext.get();
+    private async confirmSecurityContext(run: Run, parsed: ParsedDocument, name: string): Promise<boolean> {
+        const host = run.securityHost;
         if (!host) {
             return true;
         }
-        const unmet = unmetSecurityRequirements(parsed, buildModel(parsed, this.registry), host);
+        const unmet = unmetSecurityRequirements(parsed, buildModel(parsed, run.knowledge), host);
         if (unmet.length === 0) {
             return true;
         }
@@ -198,14 +242,15 @@ export class ConfigRunner {
     }
 
     async run(operation: Operation, target?: unknown): Promise<void> {
-        const document = await this.resolveDocument(target);
-        if (!document) {
+        const run = await this.prepare(target);
+        if (!run) {
             return;
         }
+        const document = run.document;
         const name = this.baseName(document);
 
         // Resolving invokes nothing, so dsc doesn't check the security context for it.
-        if (operation !== 'resolve' && !await this.confirmSecurityContext(parse(document.getText(), isJsonDocument(document)), name)) {
+        if (operation !== 'resolve' && !await this.confirmSecurityContext(run, parse(document.getText(), isJsonDocument(document)), name)) {
             return;
         }
 
@@ -224,8 +269,8 @@ export class ConfigRunner {
             }
         }
 
-        if (operation === 'resolve' && !(this.registry.getStatus().canResolve || await this.cli.supportsConfigResolve())) {
-            const version = this.registry.getStatus().dscVersion;
+        if (operation === 'resolve' && !(run.status.canResolve || await this.cli.supportsConfigResolve())) {
+            const version = run.status.dscVersion;
             void vscode.window.showWarningMessage(
                 `Previewing the resolved document needs dsc 3.4.0-preview.5 or later${version ? `; this is dsc ${version}` : ''}.`,
             );
@@ -233,7 +278,7 @@ export class ConfigRunner {
         }
 
         const args = [...this.globalArgs(), 'config'];
-        const parametersFile = this.parametersFile(document);
+        const parametersFile = this.parametersFile(run);
         if (parametersFile) {
             args.push('--parameters-file', parametersFile);
             this.log.info(`Using parameters from ${parametersFile}`);
@@ -261,16 +306,16 @@ export class ConfigRunner {
         if (parametersFile) {
             view.summary += ` Parameters: ${path.basename(parametersFile)}.`;
         }
-        if (operation === 'resolve' && this.hasSecureParameters(document)) {
+        if (operation === 'resolve' && this.hasSecureParameters(run)) {
             // dsc writes the values it was given into the resolved document, secure ones included.
             view.summary += ' The preview shows the values of secure parameters as plain text.';
         }
         await this.present(view, operation, name, invocation.result.code);
     }
 
-    private hasSecureParameters(document: vscode.TextDocument): boolean {
-        const parsed = parse(document.getText(), isJsonDocument(document));
-        return [...buildModel(parsed, this.registry).parameters.values()]
+    private hasSecureParameters(run: Run): boolean {
+        const parsed = parse(run.document.getText(), isJsonDocument(run.document));
+        return [...buildModel(parsed, run.knowledge).parameters.values()]
             .some(parameter => parameter.type === 'secureString' || parameter.type === 'secureObject');
     }
 
@@ -310,13 +355,17 @@ export class ConfigRunner {
 
     /** Reads the current state of one instance and shows it, or writes it into the instance's properties. */
     async instanceState(mode: 'show' | 'insert', target: unknown, instancePath: unknown): Promise<void> {
-        const document = await this.resolveDocument(target);
-        if (!document || !Array.isArray(instancePath)) {
+        if (!Array.isArray(instancePath)) {
             return;
         }
+        const run = await this.prepare(target);
+        if (!run) {
+            return;
+        }
+        const document = run.document;
         const isJson = isJsonDocument(document);
         const parsed = parse(document.getText(), isJson);
-        const instance = instanceAtPath(buildModel(parsed, this.registry), instancePath as PathSegment[]);
+        const instance = instanceAtPath(buildModel(parsed, run.knowledge), instancePath as PathSegment[]);
         const config = instance ? buildSingleInstanceConfig(parsed, instance) : undefined;
         if (!instance || !config) {
             void vscode.window.showWarningMessage('The resource instance could not be found in the document. Save or fix the document and try again.');
@@ -324,12 +373,12 @@ export class ConfigRunner {
         }
 
         // The instance is run with the directives of the document, so both can set a requirement.
-        if (!await this.confirmSecurityContext(parse(config, true), this.baseName(document))) {
+        if (!await this.confirmSecurityContext(run, parse(config, true), this.baseName(document))) {
             return;
         }
 
         const args = [...this.globalArgs(), 'config'];
-        const parametersFile = this.parametersFile(document);
+        const parametersFile = this.parametersFile(run);
         if (parametersFile) {
             args.push('--parameters-file', parametersFile);
         }
@@ -358,12 +407,12 @@ export class ConfigRunner {
 
         // The document may have changed while dsc was running; look the instance up again.
         const current = parse(document.getText(), isJson);
-        const currentInstance = instanceAtPath(buildModel(current, this.registry), instancePath as PathSegment[]);
+        const currentInstance = instanceAtPath(buildModel(current, run.knowledge), instancePath as PathSegment[]);
         if (!currentInstance || currentInstance.name !== instance.name || currentInstance.type !== instance.type) {
             void vscode.window.showWarningMessage('The document changed while dsc was running. Nothing was inserted.');
             return;
         }
-        const resource = instance.type ? this.registry.getResource(instance.type) : undefined;
+        const resource = instance.type ? run.knowledge.getResource(instance.type) : undefined;
         let properties = writableState(flat[0].result.actualState, resource?.schema);
         if (Object.keys(properties).length === 0) {
             // The schema and the reported state don't line up; fall back to everything that isn't a result property.

@@ -1,211 +1,98 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import * as path from 'path';
 import * as vscode from 'vscode';
+import { DscServer } from './client/dscServer';
 import { ConfigRunner, ResultDocuments } from './commands/configRunner';
-import { DOCUMENT_SELECTOR, getSettings, isDscDocument } from './config';
-import { DscCli } from './discovery/dscCli';
-import { DscLocator } from './discovery/dscLocator';
-import { ExpressionEvaluator } from './discovery/expressionEvaluator';
-import { DscMcpBridge } from './discovery/mcpBridge';
-import { PersistentCache, defaultCacheDirectory } from './discovery/persistentCache';
-import { ResourceRegistry } from './discovery/resourceRegistry';
-import { SecurityContextProbe } from './discovery/securityContext';
+import { isDscDocument } from './config';
 import { Operation } from './language/results';
 import { Logger } from './logger';
-import { DscCodeLensProvider } from './providers/codeLens';
-import { DscDiagnostics } from './providers/diagnostics';
-import { DscDocumentLinkProvider } from './providers/documentLinks';
-import { DscCompletionProvider, DscHoverProvider, DscSignatureHelpProvider } from './providers/languageProviders';
-import { DscSemanticTokensProvider } from './providers/semanticTokens';
 import { DscStatusBar } from './ui/statusBar';
 
-const MANIFEST_PATTERN = '*.dsc.{resource,adaptedResource,manifests}.{json,yaml,yml}';
-const WATCH_DEBOUNCE_MS = 2000;
-
 let logger: Logger | undefined;
+let server: DscServer | undefined;
 
 /**
- * Watches the directories dsc loads resource manifests from and refreshes the registry when a
- * manifest is added, changed or removed.
+ * The extension is a client of the DSC language server (`src/server`), which provides the
+ * suggestions, checks, hover, quick fixes, links, highlighting and code lenses. What is left here is
+ * what belongs to VS Code: starting the server, the commands that run a document with dsc, the
+ * views that show what came back, the command menu and the status bar.
  */
-class ManifestWatcher implements vscode.Disposable {
-    private watchers: vscode.Disposable[] = [];
-    private watched = '';
-    private timer: ReturnType<typeof setTimeout> | undefined;
-
-    constructor(
-        private readonly log: Logger,
-        private readonly registry: ResourceRegistry,
-    ) {}
-
-    update(): void {
-        const directories = this.registry.getWatchDirectories().sort();
-        const key = directories.join('|');
-        if (key === this.watched) {
-            return;
-        }
-        this.watched = key;
-        this.disposeWatchers();
-        for (const directory of directories) {
-            const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(directory), MANIFEST_PATTERN));
-            const changed = (): void => this.schedule(directory);
-            this.watchers.push(watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed));
-        }
-        this.log.debug(`Watching ${directories.length} director${directories.length === 1 ? 'y' : 'ies'} for resource manifest changes`);
-    }
-
-    private schedule(directory: string): void {
-        this.registry.invalidateDirectory(directory);
-        if (this.timer) {
-            clearTimeout(this.timer);
-        }
-        this.timer = setTimeout(() => {
-            this.timer = undefined;
-            this.log.info('Resource manifests changed; refreshing');
-            void this.registry.refresh({ changed: true });
-        }, WATCH_DEBOUNCE_MS);
-    }
-
-    private disposeWatchers(): void {
-        this.watchers.forEach(watcher => watcher.dispose());
-        this.watchers = [];
-    }
-
-    dispose(): void {
-        if (this.timer) {
-            clearTimeout(this.timer);
-        }
-        this.disposeWatchers();
-    }
-}
-
 export function activate(context: vscode.ExtensionContext): void {
     const log = new Logger('Microsoft DSC');
     logger = log;
     log.info('Activating Microsoft DSC extension...');
 
-    const locator = new DscLocator(log, () => getSettings().dscPath);
-    const cli = new DscCli(locator, log);
-    const bridge = new DscMcpBridge(log);
-    const securityContext = new SecurityContextProbe(log);
-    const cacheDirectory = defaultCacheDirectory();
-    const cache = new PersistentCache(log, cacheDirectory ? path.join(cacheDirectory, 'vscode-completion-cache.json') : undefined);
-    const registry = new ResourceRegistry(
-        log,
-        locator,
-        cli,
-        cache,
-        () => {
-            const settings = getSettings();
-            return { useMcp: settings.useMcp, adaptedResources: settings.adaptedResources };
-        },
-        bridge,
-    );
+    const dsc = new DscServer(context, log);
+    server = dsc;
 
     // The extension activates for every YAML and JSON file so that loose files work without a
-    // workspace, but dsc is only started once a configuration document is actually in play.
-    let started = false;
-    const ensureStarted = (): void => {
-        if (!started) {
-            started = true;
-            log.info('A DSC configuration document is open; starting resource discovery');
-            registry.start();
+    // workspace, but the server (and with it dsc) is only started once a configuration document
+    // is actually in play.
+    const startIfNeeded = (document: vscode.TextDocument): void => {
+        if (isDscDocument(document)) {
+            void dsc.start().catch(() => undefined);
         }
     };
 
-    const watcher = new ManifestWatcher(log, registry);
     // The command palette only offers what the installed dsc can do.
     let canResolve: boolean | undefined;
     const updateContext = (): void => {
-        const next = registry.getStatus().canResolve;
+        const next = dsc.status.canResolve;
         if (next !== canResolve) {
             canResolve = next;
             void vscode.commands.executeCommand('setContext', 'dsc.canResolve', next);
         }
     };
     updateContext();
-    const diagnostics = new DscDiagnostics(log, registry, locator, bridge, securityContext, ensureStarted);
-    const codeLens = new DscCodeLensProvider(registry);
-    const semanticTokens = new DscSemanticTokensProvider(log, registry, locator, bridge, ensureStarted);
+
     const results = new ResultDocuments();
-    const runner = new ConfigRunner(log, registry, cli, locator, results, securityContext);
+    const runner = new ConfigRunner(log, dsc, results);
 
     context.subscriptions.push(
-        { dispose: () => registry.dispose() },
-        watcher,
-        diagnostics,
-        codeLens,
-        semanticTokens,
-        new DscStatusBar(registry),
-        registry.onDidChange(() => watcher.update()),
-        registry.onDidChange(updateContext),
+        dsc,
+        new DscStatusBar(dsc),
+        dsc.onDidChangeStatus(updateContext),
         vscode.workspace.registerTextDocumentContentProvider(ResultDocuments.scheme, results),
-        vscode.languages.registerCompletionItemProvider(
-            DOCUMENT_SELECTOR,
-            new DscCompletionProvider(log, registry, ensureStarted),
-            ...DscCompletionProvider.triggerCharacters,
-        ),
-        vscode.languages.registerHoverProvider(
-            DOCUMENT_SELECTOR,
-            new DscHoverProvider(log, registry, locator, bridge, new ExpressionEvaluator(log, cli, registry), ensureStarted),
-        ),
-        vscode.languages.registerSignatureHelpProvider(
-            DOCUMENT_SELECTOR,
-            new DscSignatureHelpProvider(log, registry),
-            ...DscSignatureHelpProvider.triggerCharacters,
-        ),
-        vscode.languages.registerCodeActionsProvider(DOCUMENT_SELECTOR, diagnostics, {
-            providedCodeActionKinds: DscDiagnostics.providedCodeActionKinds,
-        }),
-        vscode.languages.registerCodeLensProvider(DOCUMENT_SELECTOR, codeLens),
-        vscode.languages.registerDocumentLinkProvider(DOCUMENT_SELECTOR, new DscDocumentLinkProvider(registry)),
-        vscode.languages.registerDocumentSemanticTokensProvider(
-            DOCUMENT_SELECTOR,
-            semanticTokens,
-            DscSemanticTokensProvider.legend,
-        ),
-        vscode.workspace.onDidOpenTextDocument(document => {
-            if (isDscDocument(document)) {
-                ensureStarted();
-            }
-        }),
-        vscode.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('dsc.path')) {
-                locator.reset();
-                bridge.reset();
-            }
-            if (event.affectsConfiguration('dsc.server.parseExpressions') && !getSettings().parseExpressions && !getSettings().useMcp) {
-                void bridge.disconnect();
-            }
-            if (started && (event.affectsConfiguration('dsc.path') || event.affectsConfiguration('dsc.discovery'))) {
-                void registry.refresh({ force: true });
-            }
-        }),
+        vscode.workspace.onDidOpenTextDocument(startIfNeeded),
     );
 
     const register = (command: string, handler: (...args: unknown[]) => unknown): void => {
         context.subscriptions.push(vscode.commands.registerCommand(command, handler));
     };
 
+    /** Runs a command of the server and tells the user when the server can't be reached. */
+    const withServer = async <T>(action: () => Thenable<T>): Promise<T | undefined> => {
+        try {
+            return await action();
+        } catch (error) {
+            log.error('The DSC language server did not answer', error);
+            const choice = await vscode.window.showErrorMessage('The DSC language server is not running.', 'Show Log');
+            if (choice === 'Show Log') {
+                log.show();
+            }
+            return undefined;
+        }
+    };
+
     register('dsc.clearCache', async () => {
-        started = true;
-        await vscode.window.withProgress(
+        const status = await withServer(() => vscode.window.withProgress(
             { location: vscode.ProgressLocation.Notification, title: 'DSC: Clearing the cache and discovering resources…' },
-            () => registry.clearCache(),
-        );
-        void vscode.window.showInformationMessage(`DSC cache cleared. Discovered ${registry.getResources().length} resource(s)`);
+            () => dsc.clearCache(),
+        ));
+        if (status) {
+            void vscode.window.showInformationMessage(`DSC cache cleared. Discovered ${status.resourceCount} resource(s)`);
+        }
     });
 
     register('dsc.refresh', async () => {
-        started = true;
-        locator.reset();
-        await vscode.window.withProgress(
+        const status = await withServer(() => vscode.window.withProgress(
             { location: vscode.ProgressLocation.Window, title: 'DSC: Refreshing resources…' },
-            () => registry.refresh({ force: true }),
-        );
-        const status = registry.getStatus();
+            () => dsc.refresh(),
+        ));
+        if (!status) {
+            return;
+        }
         if (status.state === 'notFound') {
             void vscode.window.showWarningMessage('The dsc executable was not found. Install Microsoft DSC or set dsc.path.');
         } else if (status.state === 'error') {
@@ -218,10 +105,7 @@ export function activate(context: vscode.ExtensionContext): void {
     register('dsc.showLog', () => log.show());
 
     for (const operation of ['get', 'test', 'whatIf', 'set', 'export', 'resolve'] as Operation[]) {
-        register(`dsc.config.${operation}`, target => {
-            ensureStarted();
-            return runner.run(operation, target);
-        });
+        register(`dsc.config.${operation}`, target => runner.run(operation, target));
     }
     register('dsc.instance.showState', (target, instancePath) => runner.instanceState('show', target, instancePath));
     register('dsc.instance.insertState', (target, instancePath) => runner.instanceState('insert', target, instancePath));
@@ -238,7 +122,7 @@ export function activate(context: vscode.ExtensionContext): void {
             { label: '$(output) Show Log', command: 'dsc.showLog' },
             { label: '$(settings-gear) Open Settings', command: 'dsc.openSettings' },
         ];
-        const status = registry.getStatus();
+        const status = dsc.status;
         if (status.canResolve) {
             items.unshift({ label: '$(open-preview) Preview Resolved Document', description: 'dsc config resolve', command: 'dsc.config.resolve' });
         }
@@ -252,14 +136,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
     register('dsc.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:LibreDsc.dsc-vscode-completion-provider'));
 
-    if (vscode.workspace.textDocuments.some(isDscDocument)) {
-        ensureStarted();
-    }
+    vscode.workspace.textDocuments.forEach(startIfNeeded);
 
     context.subscriptions.push({ dispose: () => log.dispose() });
     log.info('Activated Microsoft DSC extension');
 }
 
-export function deactivate(): void {
+export function deactivate(): Promise<void> | undefined {
     logger?.info('Microsoft DSC extension deactivated');
+    // Wait for the server to exit, so that it can stop the dsc processes it started.
+    return server?.stop();
 }

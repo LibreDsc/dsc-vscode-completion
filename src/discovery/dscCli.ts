@@ -4,7 +4,6 @@
 import { spawn } from 'child_process';
 import { normalizeFunction } from '../data/functions';
 import { DscFunction, JsonSchema, Log } from '../types';
-import { DscLocator } from './dscLocator';
 import { helpListsCommand, parseJsonLines, parseVersion } from './parsers';
 
 export interface RunOptions {
@@ -25,10 +24,15 @@ export interface RunResult {
     timedOut: boolean;
 }
 
+/** Something that knows where the dsc executable is. */
+export interface DscPathSource {
+    find(): string | undefined;
+}
+
 /** Thin wrapper around the dsc command line. */
 export class DscCli {
     constructor(
-        private readonly locator: DscLocator,
+        private readonly locator: DscPathSource,
         private readonly log: Log,
     ) {}
 

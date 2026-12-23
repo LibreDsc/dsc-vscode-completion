@@ -1,0 +1,209 @@
+// Copyright (c) LibreDsc.
+// Licensed under the MIT License.
+
+import {
+    CancellationToken,
+    CompletionItem,
+    CompletionItemKind,
+    CompletionItemTag,
+    CompletionParams,
+    CompletionTriggerKind,
+    Hover,
+    HoverParams,
+    InsertTextFormat,
+    MarkupContent,
+    MarkupKind,
+    SignatureHelp,
+    SignatureHelpParams,
+} from 'vscode-languageserver';
+import { ResourceRegistry } from '../discovery/resourceRegistry';
+import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
+import { buildModel } from '../language/docModel';
+import { expressionAt, getHover, getSignatureHelp } from '../language/hover';
+import { parse, rangeOf } from '../language/yamlDoc';
+import { ExpressionParseResult } from '../types';
+import { ServerContext, isDscTextDocument, isJsonTextDocument, localFilePath, toRange } from './context';
+
+export const COMPLETION_TRIGGER_CHARACTERS = [':', ' ', '[', '(', "'", '"', ',', '.'];
+export const SIGNATURE_TRIGGER_CHARACTERS = ['(', ','];
+
+const KINDS: Record<CompletionKind, CompletionItemKind> = {
+    resource: CompletionItemKind.Class,
+    property: CompletionItemKind.Property,
+    value: CompletionItemKind.Value,
+    enum: CompletionItemKind.EnumMember,
+    function: CompletionItemKind.Function,
+    reference: CompletionItemKind.Reference,
+    snippet: CompletionItemKind.Snippet,
+};
+
+/** How long completion waits for the schema of the resource under the cursor before answering without it. */
+const SCHEMA_WAIT_MS = 2500;
+
+function markdown(text: string | undefined): MarkupContent | undefined {
+    return text ? { kind: MarkupKind.Markdown, value: text } : undefined;
+}
+
+/** Aborts when the client cancels the request, for the calls to dsc that take an `AbortSignal`. */
+function abortOn(token: CancellationToken): { signal: AbortSignal; dispose(): void } {
+    const controller = new AbortController();
+    const subscription = token.onCancellationRequested(() => controller.abort());
+    return { signal: controller.signal, dispose: () => subscription.dispose() };
+}
+
+/** The type of the resource instance the offset is in (the last instance that starts before it). */
+function instanceTypeAt(text: string, offset: number, isJson: boolean, registry: ResourceRegistry): string | undefined {
+    const parsed = parse(text, isJson);
+    let found: string | undefined;
+    for (const instance of buildModel(parsed, registry).instances) {
+        const range = rangeOf(instance.map);
+        if (range && range.start <= offset && instance.type) {
+            found = instance.type;
+        }
+    }
+    return found;
+}
+
+export async function provideCompletion(ctx: ServerContext, params: CompletionParams, token: CancellationToken): Promise<CompletionItem[] | null> {
+    const document = ctx.documents.get(params.textDocument.uri);
+    if (!document || !isDscTextDocument(document)) {
+        return null;
+    }
+    await ctx.ready();
+    ctx.ensureStarted();
+    const text = document.getText();
+    const offset = document.offsetAt(params.position);
+    const isJson = isJsonTextDocument(document);
+
+    // Adapted resources are listed without a schema; fetch it when the user starts working on one.
+    const type = instanceTypeAt(text, offset, isJson, ctx.registry);
+    if (type && ctx.registry.getResource(type)?.schemaState === 'unknown') {
+        await Promise.race([
+            ctx.registry.ensureSchema(type),
+            new Promise<void>(resolve => setTimeout(resolve, SCHEMA_WAIT_MS)),
+        ]);
+        if (token.isCancellationRequested) {
+            return null;
+        }
+    }
+
+    let specs: CompletionSpec[];
+    try {
+        specs = getCompletions(
+            {
+                text,
+                offset,
+                isJson,
+                // A client that sends no context asked on the user's behalf.
+                explicit: (params.context?.triggerKind ?? CompletionTriggerKind.Invoked) === CompletionTriggerKind.Invoked,
+                triggerCharacter: params.context?.triggerCharacter,
+            },
+            ctx.registry,
+        );
+    } catch (error) {
+        ctx.log.error('Completion failed', error);
+        return null;
+    }
+    if (specs.length === 0) {
+        return null;
+    }
+
+    ctx.log.trace(`Providing ${specs.length} completion(s)`);
+    const retriggerCommand = ctx.options().retriggerCommand;
+    return specs.map(spec => {
+        const item: CompletionItem = {
+            label: spec.label,
+            kind: KINDS[spec.kind],
+            detail: spec.detail,
+            documentation: markdown(spec.documentation),
+            insertTextFormat: spec.isSnippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
+            textEdit: { range: toRange(document, spec.replace), newText: spec.insertText },
+            filterText: spec.filterText,
+            sortText: spec.sortText,
+            preselect: spec.preselect,
+        };
+        if (spec.deprecated) {
+            item.tags = [CompletionItemTag.Deprecated];
+        }
+        if (spec.retrigger && retriggerCommand) {
+            item.command = { command: retriggerCommand, title: 'Suggest' };
+        }
+        return item;
+    });
+}
+
+export async function provideHover(ctx: ServerContext, params: HoverParams, token: CancellationToken): Promise<Hover | null> {
+    const document = ctx.documents.get(params.textDocument.uri);
+    if (!document || !isDscTextDocument(document)) {
+        return null;
+    }
+    await ctx.ready();
+    ctx.ensureStarted();
+    try {
+        const settings = ctx.settings();
+        const parsed = parse(document.getText(), isJsonTextDocument(document));
+        const offset = document.offsetAt(params.position);
+        let parsedExpressions: ReadonlyMap<string, ExpressionParseResult> | undefined;
+        const dscPath = settings.parseExpressions ? ctx.locator.find() : undefined;
+        const expr = dscPath ? expressionAt(parsed, offset) : undefined;
+        if (dscPath && expr) {
+            const abort = abortOn(token);
+            try {
+                parsedExpressions = await ctx.bridge.parseExpressions(dscPath, [expr], {
+                    includeTokens: false,
+                    includeAst: true,
+                    signal: abort.signal,
+                });
+            } finally {
+                abort.dispose();
+            }
+            if (token.isCancellationRequested) {
+                return null;
+            }
+        }
+
+        const hover = getHover(parsed, offset, ctx.registry, parsedExpressions);
+        if (!hover) {
+            return null;
+        }
+        let contents = hover.contents;
+        if (hover.evaluate && settings.hoverValues) {
+            const value = await ctx.evaluator.describe(parsed, hover.evaluate, localFilePath(document.uri));
+            if (token.isCancellationRequested) {
+                return null;
+            }
+            if (value) {
+                contents += `\n\n---\n\n${value}`;
+            }
+        }
+        return { contents: { kind: MarkupKind.Markdown, value: contents }, range: toRange(document, hover.range) };
+    } catch (error) {
+        ctx.log.error('Hover failed', error);
+        return null;
+    }
+}
+
+export function provideSignatureHelp(ctx: ServerContext, params: SignatureHelpParams): SignatureHelp | null {
+    const document = ctx.documents.get(params.textDocument.uri);
+    if (!document || !isDscTextDocument(document)) {
+        return null;
+    }
+    try {
+        const spec = getSignatureHelp(document.getText(), document.offsetAt(params.position), isJsonTextDocument(document), ctx.registry);
+        if (!spec) {
+            return null;
+        }
+        return {
+            signatures: [{
+                label: spec.label,
+                documentation: markdown(spec.documentation),
+                parameters: spec.parameters.map(range => ({ label: [range.start, range.end] })),
+            }],
+            activeSignature: 0,
+            activeParameter: spec.activeParameter,
+        };
+    } catch (error) {
+        ctx.log.error('Signature help failed', error);
+        return null;
+    }
+}

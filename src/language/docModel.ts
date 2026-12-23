@@ -3,7 +3,7 @@
 
 import { DscFunction, DscKnowledge, JsonSchema, PathSegment, isResourceKind } from '../types';
 import { getPropertySchema, getSubschema } from '../schemaUtils';
-import { Node, Pair, ParsedDocument, YAMLMap, findPair, isMap, isPair, isSeq, keyOf, scalarString, toValue } from './yamlDoc';
+import { Node, Pair, ParsedDocument, YAMLMap, findPair, isMap, isPair, isSeq, keyOf, scalarString, toValue, walk } from './yamlDoc';
 
 /** A resource instance declared in the document. */
 export interface InstanceInfo {
@@ -298,4 +298,22 @@ export function resolveSchema(model: DocModel, knowledge: DscKnowledge, path: Pa
     }
 
     return { schema: getSubschema(instanceSchema(config), config, rest), root: config, instance, inProperties: false, propertyPath: [] };
+}
+
+/**
+ * Every value of a `type` key in the document. That is more than the resource types its instances
+ * use (the type of a parameter is in there too), which is fine for asking what is known about them
+ * before the model can be built.
+ */
+export function collectTypeNames(parsed: ParsedDocument): string[] {
+    const names = new Set<string>();
+    walk(parsed, (node, _path, pair) => {
+        if (pair && keyOf(pair) === 'type') {
+            const value = scalarString(node);
+            if (value) {
+                names.add(value);
+            }
+        }
+    });
+    return [...names];
 }

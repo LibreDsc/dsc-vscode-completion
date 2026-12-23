@@ -12,6 +12,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 - **Allowed values for a parameter default**: the `defaultValue` of a parameter that lists `allowedValues` is completed with those values, in the order they are listed, in YAML and JSON documents and for the parameters of a group ([#13](https://github.com/LibreDsc/dsc-vscode-completion/issues/13))
 
+### Changed
+
+- **Language server**: suggestions, checks, quick fixes, hover, signature help, document links, expression highlighting and code lenses now come from a language server that the extension starts as a separate process, instead of running inside VS Code. Nothing should look different. The run commands, the result views, the command menu and the status bar stay in the extension. This is the groundwork for using the same help in other editors ([#40](https://github.com/LibreDsc/dsc-vscode-completion/issues/40))
+
 ## [2026.8.0] - 2026-12-11
 
 ### Added
