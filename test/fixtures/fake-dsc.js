@@ -94,7 +94,7 @@ if (command[0] === '--version') {
     }
     print(schema);
 } else if (command[0] === 'function' && command[1] === 'list') {
-    print({ category: ['string'], name: 'concat', description: 'Concatenates', syntax: 'concat( <a>, <b>, ... )', minArgs: 2, maxArgs: 18446744073709551615, acceptedArgOrderedTypes: [['string'], ['string']], remainingArgAcceptedTypes: ['string'], returnTypes: ['string'] });
+    print({ category: ['string'], name: 'concat', description: 'Concatenates', syntax: 'concat( <a>, <b>, ... )', minArgs: 2, maxArgs: 2 ** 64, acceptedArgOrderedTypes: [['string'], ['string']], remainingArgAcceptedTypes: ['string'], returnTypes: ['string'] });
     print({ category: ['deployment'], name: 'parameters', description: 'Retrieves parameters', syntax: 'parameters( <key> )', minArgs: 1, maxArgs: 1, acceptedArgOrderedTypes: [['string']], returnTypes: ['string'] });
     print({ category: ['system'], name: 'brandNew', description: 'Only this dsc has it', syntax: 'brandNew()', minArgs: 0, maxArgs: 0, acceptedArgOrderedTypes: [], returnTypes: ['string'] });
 } else if (command[0] === 'schema') {

@@ -14,6 +14,10 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 - **Multiple versions of a resource installed**: `dsc` shows all installed versions of a resource. The latest version is now the one being described and completed since that is the one `dsc` uses. Previously, it was the last one in the list.
 
+### Security
+
+- **Bundled packages**: the packages inside the extension and the language server are updated to versions that `npm audit` reports no advisories for, among them `@modelcontextprotocol/sdk` (1.32.3), `cross-spawn` (7.1.2) and `yaml` (2.9.1)
+
 ## [2026.9.0] - 2026-12-23
 
 ### Added

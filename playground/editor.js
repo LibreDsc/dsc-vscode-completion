@@ -116,7 +116,7 @@ function describeStatus(current) {
  */
 function showDiagnostics(lsp, params) {
     const file = lsp.workspace.getFile(params.uri);
-    if (!file || (params.version != null && params.version !== file.version)) {
+    if (!file || (params.version !== null && params.version !== undefined && params.version !== file.version)) {
         return true;
     }
     const view = file.getView();

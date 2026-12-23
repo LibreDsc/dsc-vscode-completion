@@ -257,7 +257,8 @@ describe('Discovery parsers', () => {
                 description: 'Concatenates',
                 syntax: 'concat( <a>, <b>, ... )',
                 minArgs: 2,
-                maxArgs: 18446744073709551615,
+                // What is left of the 18446744073709551615 that dsc prints once it is read as a number.
+                maxArgs: 2 ** 64,
                 acceptedArgOrderedTypes: [['string', 'array']],
                 returnTypes: ['string'],
             });

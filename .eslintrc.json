@@ -17,7 +17,22 @@
     "semi": ["error", "always"],
     "curly": "warn",
     "eqeqeq": "warn",
-    "no-throw-literal": "warn"
+    "no-throw-literal": "warn",
+    "no-constant-condition": ["error", { "checkLoops": false }]
   },
+  "overrides": [
+    {
+      "files": ["*.js"],
+      "env": { "node": true, "es2022": true },
+      "parserOptions": { "ecmaVersion": 2022 },
+      "rules": {
+        "@typescript-eslint/no-require-imports": "off"
+      }
+    },
+    {
+      "files": ["playground/**/*.js"],
+      "env": { "node": false, "browser": true }
+    }
+  ],
   "ignorePatterns": ["out", "**/*.d.ts"]
 }

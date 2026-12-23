@@ -23,6 +23,14 @@ jobs:
         shell: pwsh
         run: ./build.ps1 -Package
 
+      # Also when the build failed on the coverage check, so the numbers are there to read.
+      - name: Coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
+        shell: pwsh
+        run: |
+          $report = npx c8 report --reporter=text-summary --check-coverage=false
+          @('### Test coverage', '', '```text') + $report + '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
