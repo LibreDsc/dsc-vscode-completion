@@ -54,7 +54,10 @@ export type SchemaState = 'unknown' | 'loaded' | 'unavailable';
 
 export interface ResourceInfo {
     type: string;
+    /** The version dsc uses when a document asks for none: the newest one installed. */
     version?: string;
+    /** Every installed version, newest first, when there is more than one. */
+    versions?: string[];
     description?: string;
     kind?: string;
     author?: string;
@@ -104,6 +107,8 @@ export interface DscKnowledge {
     getResources(): ResourceInfo[];
     getAdapters(): ResourceInfo[];
     getFunctions(): DscFunction[];
+    /** The version of dsc itself, such as `3.2.0`. Undefined when it isn't known. */
+    getDscVersion(): string | undefined;
     /** False until the first discovery finished; unknown-resource diagnostics wait for this. */
     isReady(): boolean;
 }

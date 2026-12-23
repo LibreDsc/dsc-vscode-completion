@@ -9,7 +9,7 @@ import { describe, it } from 'mocha';
 import { normalizeFunction, bundledFunctions } from '../src/data/functions';
 import {
     adapterForPsCache, adaptersToQuery, elevatedFromGroups, extractSchema, helpListsCommand, mcpToolPayload, parameterFileCandidates, parameterValues,
-    parseJsonLines, parseVersion, powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
+    newestPerType, parseJsonLines, parseVersion, powerShellTypeToSchema, psAdapterCacheToResources, toResourceInfo, traceMessage,
 } from '../src/discovery/parsers';
 import { DscLocator } from '../src/discovery/dscLocator';
 import { Log } from '../src/types';
@@ -90,6 +90,27 @@ describe('Discovery parsers', () => {
         // The names are translated; the SID is not. Services run at the system level.
         assert.strictEqual(elevatedFromGroups(groups('"Verbindliche Beschriftung\\Systemverbindlichkeitsstufe","Bezeichnung","S-1-16-16384",""')), true);
         assert.strictEqual(elevatedFromGroups(groups('')), undefined);
+    });
+
+    describe('newestPerType', () => {
+        const listed = (type: string, version?: string) => toResourceInfo({ type, version })!;
+
+        it('keeps the newest version of a type and notes the others', () => {
+            const resources = newestPerType([
+                listed('Test/Thing', '1.2.0'),
+                listed('Other/Thing', '0.1.0'),
+                listed('test/thing', '1.10.0'),
+                listed('Test/Thing', '1.10.0-rc.1'),
+            ]);
+            assert.deepStrictEqual(resources.map(resource => [resource.type, resource.version]), [['test/thing', '1.10.0'], ['Other/Thing', '0.1.0']]);
+            assert.deepStrictEqual(resources[0].versions, ['1.10.0', '1.10.0-rc.1', '1.2.0']);
+            assert.strictEqual(resources[1].versions, undefined);
+        });
+
+        it('leaves a type alone that is listed once, or twice with the same version', () => {
+            assert.strictEqual(newestPerType([listed('Test/Thing')])[0].versions, undefined);
+            assert.strictEqual(newestPerType([listed('Test/Thing', '1.0.0'), listed('Test/Thing', '1.0.0')])[0].versions, undefined);
+        });
     });
 
     describe('toResourceInfo', () => {

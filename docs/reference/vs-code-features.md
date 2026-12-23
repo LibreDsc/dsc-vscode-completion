@@ -47,11 +47,14 @@ Problems are reported while you type and appear in the **Problems** panel. Where
 | A `reference()` to an instance that is missing from `dependsOn`                                   | **Add '...' to dependsOn**                                                    |
 | A path in `Microsoft.DSC/Include` to a file that doesn't exist, or to a folder above the document |                                                                               |
 | A `securityContext` that VS Code doesn't run in                                                   |                                                                               |
+| A version of `dsc` or of a resource that the document requires and this computer doesn't have     |                                                                               |
 | A parameter or variable that is never used (shown faded)                                          | A fix that removes it                                                         |
 
 ## Hover
 
 Hover shows the description of a property, resource type, function, parameter or variable. In an expression it also shows the value that the function, parameter or variable works out to. See [Expression values][02].
+
+On a version requirement, hover shows what this computer has and whether that is enough: the installed versions of the resource on `requireVersion`, and the version of `dsc` on `directives.version`.
 
 ![The hover of concat with its description and the value web-prod][img-hover]
 

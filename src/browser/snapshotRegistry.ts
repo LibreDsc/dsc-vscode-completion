@@ -68,6 +68,10 @@ export class ResourceRegistry implements DscKnowledge, RegistrySurface {
         return this.functions;
     }
 
+    getDscVersion(): string | undefined {
+        return this.dscVersion;
+    }
+
     /** True once the snapshot is read: from then on a type that is not in it is unknown. */
     isReady(): boolean {
         return this.state === 'ready';

@@ -27,6 +27,7 @@ The server asks `dsc` about itself and keeps the answers.
 | The functions of expressions           | `dsc function list`, with a list the server carries for versions of `dsc` that don't have the command                                                                                                                       |
 | The schema of a configuration document | `dsc schema`, with a schema the server carries as a fallback                                                                                                                                                                |
 | How an expression is built             | `dsc server` parses expressions when the installed `dsc` can. Otherwise the server's own parser does                                                                                                                        |
+| The versions that are installed        | `dsc --version` for `dsc` itself, and the version of every resource in the lists above, to compare with the versions a document requires                                                                                    |
 | How the server itself runs             | Whether it runs as administrator or root, to compare with the `securityContext` a document requires                                                                                                                         |
 
 ## When it does so

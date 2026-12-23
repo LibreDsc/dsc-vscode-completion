@@ -6,6 +6,7 @@
  * and `vscode` dependencies so they can be unit tested.
  */
 
+import { compareVersions } from '../language/versions';
 import { JsonSchema, ResourceInfo, isAdapterKind } from '../types';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -152,6 +153,23 @@ export function toResourceInfo(raw: unknown, fallbackAdapter?: string): Resource
         // Property names alone are worth showing, but a real schema should still be looked for.
         schemaState: schema ? 'loaded' : 'unknown',
     };
+}
+
+/**
+ * dsc lists every installed version of a resource. This keeps one entry per type: the newest,
+ * which is the one dsc uses when a document asks for no version, with all versions noted on it.
+ */
+export function newestPerType(resources: ResourceInfo[]): ResourceInfo[] {
+    const byType = new Map<string, ResourceInfo[]>();
+    for (const resource of resources) {
+        const key = resource.type.toLowerCase();
+        byType.set(key, [...(byType.get(key) ?? []), resource]);
+    }
+    return [...byType.values()].map(group => {
+        const sorted = [...group].sort((a, b) => compareVersions(b.version ?? '', a.version ?? ''));
+        const versions = [...new Set(sorted.map(resource => resource.version).filter((version): version is string => !!version))];
+        return versions.length > 1 ? { ...sorted[0], versions } : sorted[0];
+    });
 }
 
 const POWERSHELL_TYPES: Record<string, JsonSchema> = {

@@ -6,7 +6,7 @@ import { describe, it } from 'mocha';
 import { getHover, getSignatureHelp } from '../src/language/hover';
 import { parse } from '../src/language/yamlDoc';
 import { ExpressionParseResult } from '../src/types';
-import { SCHEMA_LINE, cursor, knowledge } from './helpers';
+import { SCHEMA_LINE, cursor, knowledge, resource } from './helpers';
 
 function hover(marked: string, isJson = false, parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>) {
     const { text, offset } = cursor(marked);
@@ -230,6 +230,71 @@ resources:
             assert.strictEqual(request('toLower('), undefined);
             assert.strictEqual(request('base64('), undefined);
         });
+    });
+});
+
+describe('Hover on a version requirement', () => {
+    const resources = [
+        resource('Microsoft.DSC.Debug/Echo', { version: '1.4.0' }),
+        resource('Two/Versions', { version: '2.1.0', versions: ['2.1.0', '1.0.0'] }),
+    ];
+    function hoverAt(marked: string, dscVersion: string | undefined = '3.2.0') {
+        const { text, offset } = cursor(marked);
+        const result = getHover(parse(text), offset, knowledge({ resources, dscVersion }));
+        return { contents: result?.contents, target: result ? text.slice(result.range.start, result.range.end) : undefined };
+    }
+    const instance = (type: string, requirement: string): string =>
+        `${SCHEMA_LINE}\nresources:\n  - name: a\n    type: ${type}\n    ${requirement}\n`;
+
+    it('shows the installed version of the resource on the requirement', () => {
+        const { contents, target } = hoverAt(instance('Microsoft.DSC.Debug/Echo', 'requireVersion: ">=1.|2.0"'));
+        assert.strictEqual(target, '">=1.2.0"');
+        assert.strictEqual(contents, 'This computer has version `1.4.0` of Microsoft.DSC.Debug/Echo, which meets `>=1.2.0`.');
+    });
+
+    it('says when the installed version is not enough', () => {
+        const { contents } = hoverAt(instance('Microsoft.DSC.Debug/Echo', 'requireVersion: ">=99|.0.0"'));
+        assert.strictEqual(contents, "This computer has version `1.4.0` of Microsoft.DSC.Debug/Echo, which doesn't meet `>=99.0.0`.");
+    });
+
+    it('adds the installed version to the description of the key', () => {
+        const { contents, target } = hoverAt(instance('Microsoft.DSC.Debug/Echo', 'require|Version: "=1.4.0"'));
+        assert.strictEqual(target, 'requireVersion');
+        assert.match(contents ?? '', /^\*\*requireVersion\*\* — `string`/);
+        assert.ok(contents?.endsWith('\n\nThis computer has version `1.4.0` of Microsoft.DSC.Debug/Echo, which meets `=1.4.0`.'));
+    });
+
+    it('names the version dsc uses when more than one is installed', () => {
+        assert.strictEqual(
+            hoverAt(instance('Two/Versions', 'requireVersion: "<2.|0.0"')).contents,
+            'This computer has versions `2.1.0` and `1.0.0` of Two/Versions. `1.0.0` is the newest that meets `<2.0.0`.',
+        );
+        assert.strictEqual(
+            hoverAt(instance('Two/Versions', 'requireVersion: ">=3|"')).contents,
+            'This computer has versions `2.1.0` and `1.0.0` of Two/Versions, none of which meets `>=3`.',
+        );
+    });
+
+    it('shows the installed version without a verdict when the requirement cannot be read', () => {
+        assert.strictEqual(
+            hoverAt(instance('Microsoft.DSC.Debug/Echo', 'requireVersion: "new|est"')).contents,
+            'This computer has version `1.4.0` of Microsoft.DSC.Debug/Echo.',
+        );
+    });
+
+    it('shows nothing for a resource that is not installed', () => {
+        assert.strictEqual(hoverAt(instance('Not/Installed', 'requireVersion: ">=1|.0.0"')).contents, undefined);
+    });
+
+    it('shows the installed version of dsc on directives.version', () => {
+        const document = (version: string): string => `${SCHEMA_LINE}\ndirectives:\n  version: "${version}"\nresources: []\n`;
+        assert.strictEqual(hoverAt(document('>=3.|0.0')).contents, 'This computer has DSC `3.2.0`, which meets `>=3.0.0`.');
+        assert.strictEqual(
+            hoverAt(document('>=3.|0.0'), '3.4.0-preview.6').contents,
+            "This computer has DSC `3.4.0-preview.6`, which doesn't meet `>=3.0.0`."
+            + ' `3.4.0-preview.6` is a pre-release, and a pre-release only meets a requirement that names a pre-release of the same version.',
+        );
+        assert.strictEqual(hoverAt(document('>=3.|0.0'), '').contents, undefined);
     });
 });
 

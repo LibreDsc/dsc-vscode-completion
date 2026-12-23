@@ -16,6 +16,7 @@ export function knowledgeOf(resources: ResourceInfo[]): DscKnowledge {
         getResources: () => [...byType.values()],
         getAdapters: () => [...byType.values()].filter(resource => isAdapterKind(resource.kind)),
         getFunctions: () => [],
+        getDscVersion: () => undefined,
         isReady: () => true,
     };
 }

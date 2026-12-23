@@ -9,6 +9,7 @@ import { DocModel, buildModel, isInstanceScope, resolveSchema } from './docModel
 import { EvaluationRequest } from './evaluation';
 import { EXPRESSION_SECTIONS, accessorAt, fromServerAst, isExpression, parseExpression, syntaxParameters, tokenAt } from './expressions';
 import { referenceTarget, referencedState, resolveAccessors } from './references';
+import { describeInstalled, versionRequirements } from './versionRequirements';
 import { ParsedDocument, isScalar, locate, rangeOf, valueOffsetMapper } from './yamlDoc';
 import type { Scalar } from 'yaml';
 
@@ -48,9 +49,13 @@ export function getHover(
         return undefined;
     }
     const model = buildModel(parsed, knowledge);
+    // On a version requirement: what this computer has, and whether that is enough.
+    const requirement = versionRequirements(parsed, model, knowledge).find(candidate => samePath(candidate.path, located.path));
+    const installed = requirement ? describeInstalled(requirement) : undefined;
 
     if (located.role === 'key') {
-        return keyHover(model, knowledge, located.path, range);
+        const described = keyHover(model, knowledge, located.path, range);
+        return described && installed ? { ...described, contents: `${described.contents}\n\n${installed}` } : described;
     }
 
     if (!isScalar(located.node)) {
@@ -59,6 +64,9 @@ export function getHover(
     const value = located.node.value;
     if (isExpression(value)) {
         return expressionHover(parsed, located.node, offset, model, knowledge, located.path, parsedExpressions?.get(value as string));
+    }
+    if (installed) {
+        return { contents: installed, range };
     }
 
     const instance = model.instances.find(candidate => samePath([...candidate.path, 'type'], located.path));

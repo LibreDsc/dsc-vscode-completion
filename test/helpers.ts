@@ -101,6 +101,7 @@ export const defaultResources: ResourceInfo[] = [
 export interface KnowledgeOptions {
     resources?: ResourceInfo[];
     functions?: DscFunction[];
+    dscVersion?: string;
     ready?: boolean;
 }
 
@@ -113,6 +114,7 @@ export function knowledge(options: KnowledgeOptions = {}): DscKnowledge {
         getResources: () => resources,
         getAdapters: () => resources.filter(candidate => isAdapterKind(candidate.kind)),
         getFunctions: () => functions,
+        getDscVersion: () => options.dscVersion,
         isReady: () => options.ready ?? true,
     };
 }

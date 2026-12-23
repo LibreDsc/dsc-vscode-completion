@@ -8,7 +8,7 @@ import { DscFunction, DscKnowledge, JsonSchema, Log, ResourceInfo, isAdapterKind
 import { DscCli } from './dscCli';
 import { DscLocator } from './dscLocator';
 import { DscMcpBridge } from './mcpBridge';
-import { adapterForPsCache, adaptersToQuery, psAdapterCacheToResources, toResourceInfo } from './parsers';
+import { adapterForPsCache, adaptersToQuery, newestPerType, psAdapterCacheToResources, toResourceInfo } from './parsers';
 import { AdapterQueryState, PersistentCache } from './persistentCache';
 
 /** How long an adapter's resource list is trusted before it is asked again in the background. */
@@ -118,6 +118,11 @@ export class ResourceRegistry implements DscKnowledge {
 
     getFunctions(): DscFunction[] {
         return this.functions;
+    }
+
+    /** The version of the dsc that was asked last. Nothing while there is no dsc to run. */
+    getDscVersion(): string | undefined {
+        return this.state === 'notFound' ? undefined : this.dscVersion;
     }
 
     /**
@@ -371,11 +376,8 @@ export class ResourceRegistry implements DscKnowledge {
 
         const next = new Map<string, ResourceInfo>();
         const needSchema: ResourceInfo[] = [];
-        for (const raw of listed) {
-            const info = toResourceInfo(raw);
-            if (!info) {
-                continue;
-            }
+        const infos = listed.map(raw => toResourceInfo(raw)).filter((info): info is ResourceInfo => !!info);
+        for (const info of newestPerType(infos)) {
             const previous = this.resources.get(keyOf(info.type));
             if (info.schemaState !== 'loaded') {
                 const unchanged = !!previous && previous.version === info.version && !previous.requireAdapter;
@@ -537,11 +539,10 @@ export class ResourceRegistry implements DscKnowledge {
             }
 
             const seen = new Set<string>();
-            for (const raw of listed) {
-                const info = toResourceInfo(raw, adapter.type);
-                if (!info || isAdapterKind(info.kind)) {
-                    continue;
-                }
+            const infos = listed
+                .map(raw => toResourceInfo(raw, adapter.type))
+                .filter((info): info is ResourceInfo => !!info && !isAdapterKind(info.kind));
+            for (const info of newestPerType(infos)) {
                 const resourceKey = keyOf(info.type);
                 const previous = this.resources.get(resourceKey);
                 if (previous && !previous.requireAdapter) {

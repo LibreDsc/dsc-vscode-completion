@@ -673,6 +673,110 @@ resources:
         });
     });
 
+    describe('version requirements', () => {
+        const echo = (requireVersion: string): string =>
+            `${SCHEMA_LINE}\nresources:\n  - name: Show\n    type: Microsoft.DSC.Debug/Echo\n    requireVersion: "${requireVersion}"\n    properties:\n      output: hello\n`;
+        const versioned = (version: string): string => `${SCHEMA_LINE}\ndirectives:\n  version: "${version}"\nresources: []\n`;
+
+        it('marks a version of dsc that this computer does not have', () => {
+            const text = versioned('>=99.0.0');
+            const diagnostic = only(check(text, { dscVersion: '3.2.0' }));
+            assert.strictEqual(diagnostic.code, 'dscVersionUnsatisfied');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'version: ">=99.0.0"');
+            assert.strictEqual(diagnostic.message, "This document requires DSC '>=99.0.0', and this computer has DSC 3.2.0.");
+        });
+
+        it('says nothing about a version of dsc that is there, or that is not known', () => {
+            assert.deepStrictEqual(check(versioned('>=3.2.0'), { dscVersion: '3.2.0' }), []);
+            assert.deepStrictEqual(check(versioned('^3.1'), { dscVersion: '3.2.0' }), []);
+            assert.deepStrictEqual(check(versioned('>=3.0.0, <4.0.0'), { dscVersion: '3.2.0' }), []);
+            assert.deepStrictEqual(check(versioned('>=99.0.0')), []);
+            // What can't be read as a requirement is not called unmet.
+            assert.deepStrictEqual(check(versioned('the newest'), { dscVersion: '3.2.0' }), []);
+        });
+
+        it('explains why a pre-release of dsc does not meet a requirement that looks met', () => {
+            const diagnostic = only(check(versioned('>=3.0.0'), { dscVersion: '3.4.0-preview.6' }));
+            assert.strictEqual(
+                diagnostic.message,
+                "This document requires DSC '>=3.0.0', and this computer has DSC 3.4.0-preview.6."
+                + ' 3.4.0-preview.6 is a pre-release, and a pre-release only meets a requirement that names a pre-release of the same version.',
+            );
+            assert.deepStrictEqual(check(versioned('>=3.4.0-preview.1'), { dscVersion: '3.4.0-preview.6' }), []);
+            assert.doesNotMatch(only(check(versioned('>=99.0.0'), { dscVersion: '3.4.0-preview.6' })).message, /pre-release/);
+        });
+
+        it('marks a version of a resource that this computer does not have', () => {
+            const text = echo('>=99.0.0');
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'unsatisfiedRequireVersion');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), 'requireVersion: ">=99.0.0"');
+            assert.strictEqual(diagnostic.message, "This instance requires Microsoft.DSC.Debug/Echo '>=99.0.0', and this computer has version 1.0.0.");
+            for (const met of ['>=1.0.0', '=1.0.0', '^1.0', '~1.0.0', '>=0.5.0, <2.0.0']) {
+                assert.deepStrictEqual(check(echo(met)), [], met);
+            }
+        });
+
+        it('looks at every installed version of the resource', () => {
+            const resources = [
+                ...defaultResources.filter(candidate => candidate.type !== 'Microsoft.DSC.Debug/Echo'),
+                resource('Microsoft.DSC.Debug/Echo', { version: '2.1.0', versions: ['2.1.0', '1.0.0'] }),
+            ];
+            assert.deepStrictEqual(check(echo('=1.0.0'), { resources }), []);
+            assert.deepStrictEqual(check(echo('^2.0'), { resources }), []);
+            assert.strictEqual(
+                only(check(echo('>=3.0.0'), { resources })).message,
+                "This instance requires Microsoft.DSC.Debug/Echo '>=3.0.0', and this computer has versions 2.1.0 and 1.0.0.",
+            );
+        });
+
+        it('meets a date version only with that date', () => {
+            const resources = [...defaultResources, resource('Dated/Thing', { version: '2026-02-03' })];
+            const dated = (requireVersion: string): string =>
+                `${SCHEMA_LINE}\nresources:\n  - name: a\n    type: Dated/Thing\n    requireVersion: "${requireVersion}"\n`;
+            assert.deepStrictEqual(check(dated('2026-02-03'), { resources }), []);
+            assert.deepStrictEqual(codes(check(dated('2026-11-27'), { resources })), ['unsatisfiedRequireVersion']);
+            assert.deepStrictEqual(codes(check(dated('>=1.0.0'), { resources })), ['unsatisfiedRequireVersion']);
+        });
+
+        it('leaves alone what it cannot judge', () => {
+            // The type is reported as unknown; its version has nothing to add.
+            const unknown = `${SCHEMA_LINE}\nresources:\n  - name: a\n    type: Not/Installed\n    requireVersion: ">=1.0.0"\n`;
+            assert.deepStrictEqual(codes(check(unknown)), ['unknownResource']);
+            assert.deepStrictEqual(check(echo('whatever works')), []);
+            const noVersion = [resource('No/Version', { version: undefined })];
+            assert.deepStrictEqual(check(`${SCHEMA_LINE}\nresources:\n  - name: a\n    type: No/Version\n    requireVersion: ">=1.0.0"\n`, { resources: noVersion }), []);
+        });
+
+        it('checks the instances of a group and JSON documents', () => {
+            const nested = `${SCHEMA_LINE}
+resources:
+  - name: group
+    type: Microsoft.DSC/Group
+    properties:
+      $schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json
+      resources:
+        - name: inner
+          type: Microsoft.DSC.Debug/Echo
+          requireVersion: "=2.0.0"
+          properties:
+            output: hi
+`;
+            assert.deepStrictEqual(codes(check(nested)), ['unsatisfiedRequireVersion']);
+
+            const json = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                directives: { version: '>=99.0.0' },
+                resources: [{ name: 'a', type: 'Microsoft.DSC.Debug/Echo', requireVersion: '<1.0.0', properties: { output: 'hi' } }],
+            }, null, 2);
+            const found = check(json, { isJson: true, dscVersion: '3.2.0' });
+            assert.deepStrictEqual(codes(found), ['dscVersionUnsatisfied', 'unsatisfiedRequireVersion']);
+            assert.deepStrictEqual(found.map(diagnostic => json.slice(diagnostic.start, diagnostic.end)), ['"version": ">=99.0.0"', '"requireVersion": "<1.0.0"']);
+        });
+    });
+
     describe('JSON documents', () => {
         it('validates JSON the same way', () => {
             const text = JSON.stringify({
