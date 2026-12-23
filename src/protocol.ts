@@ -51,9 +51,18 @@ export interface RunContextResult {
     securityHost?: SecurityHost;
 }
 
-/** What a client can pass in `initializationOptions`. Everything is optional. */
+/**
+ * What a client can pass in `initializationOptions`. Everything is optional: a client that passes
+ * nothing gets a server that works with the defaults and asks for nothing the client wasn't said
+ * to have.
+ */
 export interface DscInitializationOptions {
-    /** The `dsc` settings section, used until (or instead of) an answer to `workspace/configuration`. */
+    /**
+     * The `dsc` settings, as the nested object a settings file holds: `{ "path": "…", "validation":
+     * { "enabled": false } }`. The same object under a `dsc` key is taken too. They apply from the
+     * start; what the client later answers to `workspace/configuration`, or sends with
+     * `workspace/didChangeConfiguration`, goes on top of them setting by setting.
+     */
     settings?: unknown;
     /**
      * The client has the commands that run a document (`dsc.config.*`, `dsc.instance.*`). The
@@ -62,8 +71,20 @@ export interface DscInitializationOptions {
     runCommands?: boolean;
     /** A client command to offer for refreshing resources, instead of {@link SERVER_COMMANDS.refresh}. */
     refreshCommand?: string;
-    /** A client command that opens the suggestion list again, attached to suggestions that end where a value is expected. */
+    /**
+     * A client command that opens the suggestion list again, attached to suggestions that end
+     * where a value is expected. The protocol has no way for a client to say it has such a
+     * command, so a client that does names it here; nothing is attached otherwise.
+     */
     retriggerCommand?: string;
+    /**
+     * The client knows the server's own token types for the parts of an expression
+     * (`dscExpressionBracket`, `dscExpressionPunctuation`, `dscExpressionNamespace`,
+     * `dscExpressionFunction`, `dscExpressionProperty`). Without this the server uses the
+     * standard types (`operator`, `namespace`, `function`, `property`), which every editor that
+     * highlights through a language server knows.
+     */
+    expressionTokenTypes?: boolean;
     /** The client handles {@link LOG_NOTIFICATION}. */
     logNotifications?: boolean;
 }

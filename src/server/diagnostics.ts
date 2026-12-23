@@ -5,6 +5,7 @@ import {
     CodeAction,
     CodeActionKind,
     CodeActionParams,
+    Command,
     Diagnostic,
     DiagnosticSeverity,
     DiagnosticTag,
@@ -106,6 +107,10 @@ export class DiagnosticsFeature {
 
     schedule(document: TextDocument): void {
         if (!isDscTextDocument(document)) {
+            // It may have been a configuration document until its `$schema` was changed or removed.
+            if (this.published.has(document.uri) || this.timers.has(document.uri)) {
+                this.clear(document.uri);
+            }
             return;
         }
         const uri = document.uri;
@@ -255,12 +260,13 @@ export class DiagnosticsFeature {
         }
     }
 
-    provideCodeActions(params: CodeActionParams): CodeAction[] {
+    provideCodeActions(params: CodeActionParams): (CodeAction | Command)[] {
         const uri = params.textDocument.uri;
         const published = this.published.get(uri) ?? [];
         const version = this.ctx.documents.get(uri)?.version;
-        const versioned = this.ctx.capabilities().workspace?.workspaceEdit?.documentChanges === true;
-        const actions: CodeAction[] = [];
+        const { versionedEdits: versioned, codeActionLiterals } = this.ctx.features();
+        const refreshCommand = this.ctx.options().refreshCommand ?? SERVER_COMMANDS.refresh;
+        const actions: (CodeAction | Command)[] = [];
 
         for (const diagnostic of params.context.diagnostics) {
             if (diagnostic.source !== DIAGNOSTIC_SOURCE) {
@@ -270,7 +276,8 @@ export class DiagnosticsFeature {
                 ?? dataOf(published.find(candidate => candidate.code === diagnostic.code && sameRange(candidate.range, diagnostic.range)));
             // The edits of a fix point into the text the problem was found in. While the document
             // has changed and was not checked again, they would land somewhere else: no fix then.
-            const fixes = data && version !== undefined && data.version === version ? data.fixes : [];
+            // A client that only takes commands can't be handed an edit either.
+            const fixes = codeActionLiterals && data && version !== undefined && data.version === version ? data.fixes : [];
             for (const fix of fixes) {
                 actions.push({
                     title: fix.title,
@@ -284,12 +291,10 @@ export class DiagnosticsFeature {
                 });
             }
             if (diagnostic.code === 'unknownResource') {
-                actions.push({
-                    title: 'Refresh DSC resources',
-                    kind: CodeActionKind.QuickFix,
-                    diagnostics: [diagnostic],
-                    command: { title: 'Refresh DSC resources', command: this.ctx.options().refreshCommand ?? SERVER_COMMANDS.refresh },
-                });
+                const command: Command = { title: 'Refresh DSC resources', command: refreshCommand };
+                actions.push(codeActionLiterals
+                    ? { title: command.title, kind: CodeActionKind.QuickFix, diagnostics: [diagnostic], command }
+                    : command);
             }
         }
         return actions;

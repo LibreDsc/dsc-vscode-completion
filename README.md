@@ -153,6 +153,46 @@ The code is in two parts that are bundled separately:
 
 `src/protocol.ts` lists what the two agree on beyond the protocol itself: the `dsc/status` notification, the `dsc/runContext` request, the server commands and the options a client can pass at start-up.
 
+### Using the language server outside VS Code
+
+The language server doesn't need VS Code. Any editor or agent that speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) can start it as a command and talk to it over standard input and output. It is tested with Node.js 22:
+
+```sh
+node out/server.js --stdio
+```
+
+It then behaves the same as inside VS Code, within what the client says it can do:
+
+- **Which files**: a client may tell the server about every YAML and JSON file. The server decides for itself which of them are configuration documents: files named `*.dsc.yaml`, `*.dsc.yml`, `*.dsc.json` or `*.dsc.config.*`, and any other YAML or JSON file whose `$schema` is the schema of a DSC configuration document. For every other file it returns nothing: no suggestions, no problems and no errors. It works next to a general YAML or JSON language server and doesn't replace it
+- **Settings**: the [settings](#settings) are the same, without the `dsc.` prefix and nested (`dsc.validation.enabled` becomes `{ "validation": { "enabled": false } }`). A client can pass them when it starts the server (`initializationOptions.settings`), answer the server's `workspace/configuration` request for the `dsc` section, or send them with `workspace/didChangeConfiguration` as `{ "dsc": { … } }`. What arrives later goes on top of what was passed at the start, setting by setting. A client that can't be asked is never asked
+- **Snippets and Markdown**: suggestions are snippets and explanations are Markdown only for a client that says it supports them (`snippetSupport`, `documentationFormat`, `contentFormat`). Every other client gets plain text
+- **Highlighting**: the parts of an expression are reported with the standard token types (`function`, `namespace`, `property`, `operator`, `parameter`, `variable`, `type`, `string`, `number`, `keyword`), so any editor that highlights through a language server colors them. Positions count UTF-16 code units
+- **Quick fixes**: come with their edit for clients that take code actions that way, tied to the version of the document when the client supports that
+
+A few things are optional, because the protocol has no way for a client to say it has them. A client that wants them names them in `initializationOptions`:
+
+| Option | What it does |
+| --- | --- |
+| `settings` | The settings to start with, as described above |
+| `retriggerCommand` | A command of the client that opens the suggestion list again. It is attached to suggestions that end where a value is expected. Without it nothing is attached |
+| `refreshCommand` | A command of the client to offer for **Refresh DSC resources**, instead of the server's own `dsc.server.refresh` |
+| `runCommands` | `true` when the client has the commands that run a document (`dsc.config.*`, `dsc.instance.*`). Only then does the server send code lenses, because the lenses point at those commands |
+| `expressionTokenTypes` | `true` to get the server's own token types (`dscExpressionBracket`, `dscExpressionFunction` and three more) instead of the standard ones. The VS Code extension asks for them: it tells VS Code how to color them, which keeps the outer brackets of an expression apart from the punctuation inside |
+| `logNotifications` | `true` to get log messages as `dsc/log` notifications with their exact level, instead of `window/logMessage` |
+
+```json
+{
+  "initializationOptions": {
+    "settings": {
+      "path": "/usr/local/bin/dsc",
+      "discovery": { "adaptedResources": false }
+    }
+  }
+}
+```
+
+The server also sends a `dsc/status` notification when what it knows about the `dsc` installation changes, and carries out `dsc.server.refresh` and `dsc.server.clearCache` through `workspace/executeCommand`. A client can ignore all three.
+
 To debug, press F5 for the extension, then run **Attach to Language Server** to step through the server. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
 
 ## Questions, Issues, and Contributions

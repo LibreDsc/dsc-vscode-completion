@@ -20,6 +20,7 @@ import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
 import { buildModel } from '../language/docModel';
 import { expressionAt, getHover, getSignatureHelp } from '../language/hover';
+import { markdownToPlainText } from '../language/markdown';
 import { snippetToPlainText } from '../language/snippets';
 import { parse, rangeOf } from '../language/yamlDoc';
 import { ExpressionParseResult } from '../types';
@@ -41,8 +42,15 @@ const KINDS: Record<CompletionKind, CompletionItemKind> = {
 /** How long completion waits for the schema of the resource under the cursor before answering without it. */
 const SCHEMA_WAIT_MS = 2500;
 
-function markdown(text: string | undefined): MarkupContent | undefined {
-    return text ? { kind: MarkupKind.Markdown, value: text } : undefined;
+/** Text that was written as Markdown, in the form the client takes: as it is, or as plain text. */
+function markup(text: string, asMarkdown: boolean): MarkupContent {
+    return asMarkdown
+        ? { kind: MarkupKind.Markdown, value: text }
+        : { kind: MarkupKind.PlainText, value: markdownToPlainText(text) };
+}
+
+function optionalMarkup(text: string | undefined, asMarkdown: boolean): MarkupContent | undefined {
+    return text ? markup(text, asMarkdown) : undefined;
 }
 
 /** Aborts when the client cancels the request, for the calls to dsc that take an `AbortSignal`. */
@@ -112,14 +120,14 @@ export async function provideCompletion(ctx: ServerContext, params: CompletionPa
     ctx.log.trace(`Providing ${specs.length} completion(s)`);
     const retriggerCommand = ctx.options().retriggerCommand;
     // A client that can't insert snippets would write the tab stops and placeholders out as text.
-    const snippets = ctx.capabilities().textDocument?.completion?.completionItem?.snippetSupport === true;
+    const { snippets, completionMarkdown, completionTags } = ctx.features();
     return specs.map(spec => {
         const asSnippet = spec.isSnippet === true && snippets;
         const item: CompletionItem = {
             label: spec.label,
             kind: KINDS[spec.kind],
             detail: spec.detail,
-            documentation: markdown(spec.documentation),
+            documentation: optionalMarkup(spec.documentation, completionMarkdown),
             insertTextFormat: asSnippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
             textEdit: {
                 range: toRange(document, spec.replace),
@@ -130,7 +138,12 @@ export async function provideCompletion(ctx: ServerContext, params: CompletionPa
             preselect: spec.preselect,
         };
         if (spec.deprecated) {
-            item.tags = [CompletionItemTag.Deprecated];
+            if (completionTags) {
+                item.tags = [CompletionItemTag.Deprecated];
+            } else {
+                // What clients took before there were tags.
+                item.deprecated = true;
+            }
         }
         if (spec.retrigger && retriggerCommand) {
             item.command = { command: retriggerCommand, title: 'Suggest' };
@@ -183,7 +196,7 @@ export async function provideHover(ctx: ServerContext, params: HoverParams, toke
                 contents += `\n\n---\n\n${value}`;
             }
         }
-        return { contents: { kind: MarkupKind.Markdown, value: contents }, range: toRange(document, hover.range) };
+        return { contents: markup(contents, ctx.features().hoverMarkdown), range: toRange(document, hover.range) };
     } catch (error) {
         ctx.log.error('Hover failed', error);
         return null;
@@ -201,11 +214,11 @@ export function provideSignatureHelp(ctx: ServerContext, params: SignatureHelpPa
             return null;
         }
         // A parameter is pointed out by where it is in the label, or by its text for a client that can't take that.
-        const offsets = ctx.capabilities().textDocument?.signatureHelp?.signatureInformation?.parameterInformation?.labelOffsetSupport === true;
+        const { parameterOffsets: offsets, signatureMarkdown } = ctx.features();
         return {
             signatures: [{
                 label: spec.label,
-                documentation: markdown(spec.documentation),
+                documentation: optionalMarkup(spec.documentation, signatureMarkdown),
                 parameters: spec.parameters.map(range => ({
                     label: offsets ? [range.start, range.end] : spec.label.substring(range.start, range.end),
                 })),
