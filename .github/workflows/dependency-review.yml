@@ -1,0 +1,28 @@
+name: Dependency review
+
+# Fails a pull request that brings in a package with a known vulnerability of high severity or
+# worse. It looks at what the pull request changes in package-lock.json and in the workflows, not
+# at what is there already: `npm audit` and Dependabot report that.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # What is bundled reaches users; what is only used to build and test runs here and on
+          # the computers of contributors.
+          fail-on-scopes: runtime, development

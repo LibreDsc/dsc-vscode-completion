@@ -19,7 +19,9 @@ jobs:
       server_package: ${{ steps.package_version.outputs.server_package }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Check tag against package.json
         id: package_version
@@ -41,25 +43,26 @@ jobs:
         shell: pwsh
         run: ./build.ps1 -ReleaseNotes | Set-Content (Join-Path $env:RUNNER_TEMP 'release-notes.md')
 
+      # No cache of packages here: what is released is built from a fresh install. This version
+      # of the action only caches when asked to.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Build, test and package
         shell: pwsh
         run: ./build.ps1 -Package
 
       - name: Keep the language server package for the npm job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: language-server
           path: bin/*.tgz
           if-no-files-found: error
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           name: Release ${{ steps.package_version.outputs.version }}
           draft: false
@@ -85,13 +88,14 @@ jobs:
 
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        # This version only caches packages when asked to, and it isn't asked.
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
       - name: Get the language server package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: language-server
           path: bin

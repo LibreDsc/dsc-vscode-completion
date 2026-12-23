@@ -1,0 +1,50 @@
+# Dependabot opens pull requests for newer versions, once a week. Updates that should not break
+# anything come together in one pull request; a new major version gets its own.
+#
+# A version has to be out for a week before it is proposed: a release that turns out to be
+# malicious is usually taken down within days.
+
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # The packages that end up inside the extension and the language server.
+      bundled:
+        dependency-type: production
+        update-types: [minor, patch]
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint and ts-node have to support a new TypeScript before it can be used here.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Stays at the version of engines.vscode in package.json: vsce refuses to package with newer types.
+      - dependency-name: "@types/vscode"
+      # Follows the Node.js that the oldest supported VS Code runs extensions in.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  # Zensical, which builds the documentation site.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

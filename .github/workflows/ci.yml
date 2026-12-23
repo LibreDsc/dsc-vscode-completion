@@ -6,22 +6,43 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+# A newer push to a pull request stops the run of the older one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: "npm"
 
+      # The packages come out the same on every system, so one system builds them.
       - name: Build, test and package
+        if: runner.os == 'Linux'
         shell: pwsh
         run: ./build.ps1 -Package
+
+      - name: Build and test
+        if: runner.os != 'Linux'
+        shell: pwsh
+        run: ./build.ps1
 
       # Also when the build failed on the coverage check, so the numbers are there to read.
       - name: Coverage summary
@@ -29,13 +50,126 @@ jobs:
         shell: pwsh
         run: |
           $report = npx c8 report --reporter=text-summary --check-coverage=false
-          @('### Test coverage', '', '```text') + $report + '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          @("### Test coverage on $env:RUNNER_OS", '', '```text') + $report + '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      # For the comment on the pull request, which the coverage job below writes.
+      - name: Upload coverage
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-${{ runner.os }}
+          path: coverage/lcov.info
+          if-no-files-found: error
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dsc-vscode-completion-${{ github.sha }}
           path: |
             bin/*.vsix
             bin/*.tgz
           if-no-files-found: error
+
+  # Checks the workflows themselves: actionlint finds mistakes in them, zizmor finds what someone
+  # with bad intentions could use.
+  workflows:
+    name: Check the workflows
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: pipx run --spec actionlint-py==1.7.12.25 actionlint
+
+      # With the token zizmor can also check that every pinned commit is the version named next to it.
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --min-severity medium .
+
+  # Tells on the pull request what the tests run of the lines it adds or changes in src, and fails
+  # when that is too little. The label Ok-CodeCoverage on the pull request lets it pass anyway.
+  coverage:
+    name: Coverage of changed lines
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    env:
+      # The share of the changed lines that the tests have to run.
+      THRESHOLD: 70
+      LABEL: Ok-CodeCoverage
+
+    steps:
+      # What is tested for a pull request is its merge with main. The first parent of that commit is
+      # main, so that is what the changes are compared with.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Download coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage-data
+
+      - name: Work out the coverage
+        id: coverage
+        shell: pwsh
+        run: |
+          # All of src is what Linux measures: every test runs there. For the changed lines every
+          # system counts, so that a line that only runs on Windows is covered by the tests there.
+          $linux = 'coverage-data/coverage-Linux/lcov.info'
+          if (-not (Test-Path $linux)) {
+              Write-Host '::notice::There is no coverage to report: the build did not get as far as the tests.'
+              "found=false" >> $env:GITHUB_OUTPUT
+              return
+          }
+          "found=true" >> $env:GITHUB_OUTPUT
+          $reports = Get-ChildItem coverage-data -Recurse -Filter lcov.info | ForEach-Object { '--lcov', $_.FullName }
+          node scripts/coverage-report.js --base 'HEAD^1' --full $linux @reports --threshold $env:THRESHOLD --out coverage-comment.md
+          if ($LASTEXITCODE -ne 0) {
+              throw 'The coverage report could not be made.'
+          }
+
+      # A pull request from a fork or from Dependabot gets a token that may not write here. Its
+      # numbers are in the summary of this job.
+      - name: Comment on the pull request
+        if: >-
+          ${{ steps.coverage.outputs.found == 'true'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.actor != 'dependabot[bot]' }}
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: coverage
+          path: coverage-comment.md
+
+      - name: Fail when too few of the changed lines are covered
+        if: ${{ steps.coverage.outputs.below_threshold == 'true' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          PERCENTAGE: ${{ steps.coverage.outputs.changed_percentage }}
+        run: |
+          # Asked now and not read from the event, so that running the job again sees a label that
+          # was added after it failed.
+          $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$env:PULL_REQUEST/labels" --jq '.[].name'
+          if ($LASTEXITCODE -ne 0) {
+              throw 'The labels of the pull request could not be read.'
+          }
+          if ($labels -contains $env:LABEL) {
+              Write-Host "::notice::The tests run $env:PERCENTAGE% of the changed lines, under the $env:THRESHOLD% that is asked for. The label $env:LABEL lets it pass."
+              return
+          }
+          Write-Host "::error::The tests run $env:PERCENTAGE% of the changed lines, and $env:THRESHOLD% is asked for. Add tests, or put the label $env:LABEL on the pull request and run this job again."
+          exit 1
