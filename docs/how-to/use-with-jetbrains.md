@@ -1,6 +1,6 @@
 # Use the language server with a JetBrains editor
 
-To get suggestions, problems and hover for configuration documents in IntelliJ IDEA, Rider, PyCharm or another JetBrains editor, add the language server through the LSP4IJ plugin. LSP4IJ lets you define a language server in the settings, without a plugin of our own.
+To get suggestions, problems and hover for configuration documents in IntelliJ IDEA, Rider, PyCharm or another JetBrains editor, add the language server through the LSP4IJ plugin. LSP4IJ lets you define a language server in the settings, without a separate plugin for DSC.
 
 > [!NOTE]
 > This guide was written from the [LSP4IJ documentation][01] and has not been tried yet. If you try it, update [Editors and agents][02].

@@ -151,3 +151,6 @@ THIRD-PARTY-NOTICES.txt
 
 # The documentation site that Zensical builds
 site/
+
+# The editor of the home page, built by scripts/build-playground.js. The snapshot next to them is kept.
+docs/assets/playground/*.js

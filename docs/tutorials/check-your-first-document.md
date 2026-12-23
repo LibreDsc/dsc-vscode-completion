@@ -1,10 +1,10 @@
 # Check your first document outside VS Code
 
-In this tutorial we will install the language server, connect it to Claude Code, and watch it report a mistake in a configuration document right after an edit. At the end we will know what the language server does on its own, without VS Code.
+In this tutorial, you install the language server, connect it to Claude Code, and watch it report a mistake in a configuration document right after an edit. At the end, you know what the language server does on its own, without VS Code.
 
-We use Claude Code because it shows what the server reports as plain text. The server works the same way in an editor such as Neovim or Helix; the how-to guides cover those.
+The tutorial uses Claude Code because it shows what the server reports as plain text. The server works the same way in an editor such as Neovim or Helix; the how-to guides cover those.
 
-We need:
+You need:
 
 - [Node.js][01] 22 or later.
 - [Microsoft DSC][02] installed, with `dsc` in `PATH`. `dsc --version` in a terminal shows 3.4.0-preview.5 or later. With an older version everything works except step 6, which shows the value of an expression.
@@ -12,13 +12,13 @@ We need:
 
 ## Step 1: install the language server
 
-1. We install the package from npm:
+1. Install the package from npm:
 
     ```sh
     npm install -g @libredsc/dsc-language-server
     ```
 
-2. We check the command:
+2. Check the command:
 
     ```sh
     dsc-language-server --version
@@ -26,17 +26,17 @@ We need:
 
 The command answers with a version, for example `2026.8.0`.
 
-3. We start it without telling it how to talk:
+3. Start it without telling it how to talk:
 
     ```sh
     dsc-language-server
     ```
 
-It says `No transport was given.` and lists the options. A language server doesn't talk to us, it talks to a client. The client we will use starts it with `--stdio`.
+It says `No transport was given.` and lists the options. A language server doesn't talk to you, it talks to a client. The client in this tutorial starts it with `--stdio`.
 
 ## Step 2: make a project with a document
 
-1. We create a folder `dsc-tutorial` and, in it, the file `web.dsc.yaml`:
+1. Create a folder `dsc-tutorial` and, in it, the file `web.dsc.yaml`:
 
     ```yaml
     $schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json
@@ -57,7 +57,7 @@ It says `No transport was given.` and lists the options. A language server doesn
 
     The second instance has a mistake on purpose: there is no function `notAFunction`.
 
-2. In the same folder we create `compose.yaml`, a YAML file that is not a configuration document:
+2. In the same folder, create `compose.yaml`, a YAML file that is not a configuration document:
 
     ```yaml
     services:
@@ -69,7 +69,7 @@ It says `No transport was given.` and lists the options. A language server doesn
 
 Claude Code learns about a language server from a plugin.
 
-1. Next to `dsc-tutorial`, we create a folder `dsc-lsp` with two files:
+1. Next to `dsc-tutorial`, create a folder `dsc-lsp` with two files:
 
     ```text
     dsc-lsp/
@@ -78,7 +78,7 @@ Claude Code learns about a language server from a plugin.
     └── .lsp.json
     ```
 
-2. In `.claude-plugin/plugin.json` we put:
+2. In `.claude-plugin/plugin.json`, put:
 
     ```json
     {
@@ -88,7 +88,7 @@ Claude Code learns about a language server from a plugin.
     }
     ```
 
-3. In `.lsp.json` we put:
+3. In `.lsp.json`, put:
 
     ```json
     {
@@ -104,17 +104,17 @@ Claude Code learns about a language server from a plugin.
     }
     ```
 
-We give the server every YAML and JSON file. It decides for itself which of them are configuration documents.
+This gives the server every YAML and JSON file. It decides for itself which of them are configuration documents.
 
 ## Step 4: edit the document
 
-1. In the folder `dsc-tutorial`, we start Claude Code with the plugin:
+1. In the folder `dsc-tutorial`, start Claude Code with the plugin:
 
     ```sh
     claude --plugin-dir ../dsc-lsp
     ```
 
-2. We ask:
+2. Ask:
 
     ```text
     In web.dsc.yaml, change the instance name 'Greeting' to 'Hello'. Fix nothing else.
@@ -128,11 +128,11 @@ web.dsc.yaml:
   ⚠ [Line 14:17] Unknown function 'notAFunction'. [unknownFunction] (dsc)
 ```
 
-The server found the mistake in the instance we didn't touch. The part `(dsc)` is the source of the problem, and `unknownFunction` is its code.
+The server found the mistake in the instance that the edit didn't touch. The part `(dsc)` is the source of the problem, and `unknownFunction` is its code.
 
 ## Step 5: edit a file that is not a configuration document
 
-1. We ask:
+1. Ask:
 
     ```text
     In compose.yaml, change 'image: nginx' to 'image: nginx:latest'.
@@ -143,7 +143,7 @@ Claude reports no diagnostics. Claude Code handed this file to the server too, a
 
 ## Step 6: ask for a value
 
-1. We ask:
+1. Ask:
 
     ```text
     Use the LSP tool to hover over 'concat' in web.dsc.yaml and show me what it returns.
@@ -157,9 +157,9 @@ Value: "web-prod"
 
 The server asked `dsc` to work the expression out. No resource was run for it.
 
-## What we did
+## What you did
 
-We installed the language server as a command, connected a client to it, and saw the three things it does on its own: it reports problems after a change, it stays quiet in files that are not configuration documents, and it knows the value of an expression.
+You installed the language server as a command, connected a client to it, and saw the three things it does on its own: it reports problems after a change, it stays quiet in files that are not configuration documents, and it knows the value of an expression.
 
 ## Next steps
 

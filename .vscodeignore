@@ -19,6 +19,7 @@ docs/**
 server/**
 site/**
 overrides/**
+playground/**
 zensical.toml
 requirements-docs.txt
 .cache/**

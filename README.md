@@ -79,6 +79,8 @@ The same server bundle is published to npm as `@libredsc/dsc-language-server` fr
 
 The documentation in `docs` is published as a website with [Zensical](https://zensical.org/). To preview it, run `pip install -r requirements-docs.txt` and then `zensical serve`. `zensical.toml` has the navigation, `docs/stylesheets/night-console.css` the house style and `overrides/home.html` the home page. A push to `main` that changes the documentation publishes the site with the `Documentation` workflow. The pictures of VS Code in the pages are taken by a script: `npm run compile` and then `npm run docs:images` starts VS Code Insiders with an empty profile and writes them to `docs/assets/images/vscode`. To keep the resources of your own computer out of the pictures, name a folder that has `dsc` and its resources: `npm run docs:images -- --resources <folder>`.
 
+The console on the home page of the site is an editor in front of the language server itself, which runs in the browser in a web worker. `npm run build:playground` builds it: the server from `src/browser/server.ts`, with the modules that start `dsc` or read files swapped for the stand-ins in `src/browser`, and the page code from `playground/editor.js`. A browser can't start `dsc`, so the resources come from `docs/assets/playground/snapshot.json`; `npm run docs:snapshot -- --resources <folder>` takes a new one from a folder that has `dsc` and its resources.
+
 To debug, press F5 for the extension, then run **Attach to Language Server** to step through the server. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
 
 ## Questions, Issues, and Contributions

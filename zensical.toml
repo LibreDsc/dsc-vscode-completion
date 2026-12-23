@@ -24,6 +24,8 @@ docs_dir = "docs"
 site_dir = "site"
 
 extra_css = ["stylesheets/night-console.css"]
+# Loads the editor of the home page, where there is one.
+extra_javascript = ["javascripts/playground-loader.js"]
 
 # The site is arranged by who is reading, not by the folder a page is in.
 nav = [

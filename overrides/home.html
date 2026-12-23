@@ -16,15 +16,28 @@
       taken from the resources on your machine.
     </p>
 
-    <div class="ld-console" role="img" aria-label="A configuration document in which the language server reports that Microsoft.Windows/Registry requires the property keyPath">
-      <div class="ld-console__bar"><i></i><i></i><i></i><span>web.dsc.yaml</span></div>
-<div class="ld-console__body"><span class="ld-c-key">resources</span>:
+    {#- The console is a real editor once docs/javascripts/playground-loader.js has loaded it.
+        Until then, and without JavaScript, it shows this text. -#}
+    <div class="ld-console" id="ld-playground"
+         data-editor="{{ 'assets/playground/editor.js' | url }}"
+         data-worker="{{ 'assets/playground/server.worker.js' | url }}">
+      <div class="ld-console__bar"><i></i><i></i><i></i><span>web.dsc.yaml</span><span class="ld-console__status" data-editor-status aria-live="polite"></span></div>
+      <div data-editor-body>
+<div class="ld-console__body"><span class="ld-c-key">$schema</span>: https://aka.ms/dsc/schemas/v3/bundled/config/document.json
+<span class="ld-c-key">resources</span>:
   - <span class="ld-c-key">name</span>: Registry key
-    <span class="ld-c-key">type</span>: <span class="ld-c-str ld-c-squiggle">Microsoft.Windows/Registry</span>
-    <span class="ld-c-key">properties</span>: {}
+    <span class="ld-c-key">type</span>: Microsoft.Windows/Registry
+    <span class="ld-c-key ld-c-squiggle">properties</span>:
+      <span class="ld-c-key">valueName</span>: Theme
 
 <span class="ld-c-err">⚠ Microsoft.Windows/Registry requires the property 'keyPath'.</span></div>
+      </div>
     </div>
+    <p class="ld-console__hint">
+      This is the language server itself, running in your browser. Point at the warning for its quick fix,
+      or press <kbd>Ctrl</kbd>+<kbd>Space</kbd> on a new line under <code>properties:</code>.
+      It works from a snapshot of the resources that come with <code>dsc</code>, so it can't run a document.
+    </p>
 
     <p class="ld-actions">
       <a class="ld-button ld-button--primary" href="{{ 'tutorials/write-your-first-document-in-vs-code/' | url }}">Get started</a>

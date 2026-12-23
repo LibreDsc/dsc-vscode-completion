@@ -363,6 +363,48 @@
   color: #cfe0ec;
 }
 
+/* The console as an editor (playground/editor.js). */
+.ld-console__bar .ld-console__status {
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media screen and (max-width: 44.984375em) {
+  .ld-console__bar .ld-console__status {
+    display: none;
+  }
+}
+
+.ld-console--live .cm-editor {
+  min-height: 9.6rem;
+  max-height: 19rem;
+}
+
+.md-typeset .ld-console__hint {
+  margin: -0.8rem auto 1.4rem;
+  max-width: 31rem;
+  font-size: 0.64rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.ld-console__hint :is(kbd, code) {
+  font-size: 0.9em;
+}
+
+/*
+ * The parts of an expression, as the language server names them. The editor colors the
+ * whole expression as a YAML string first; these go over that, on the part and inside it.
+ */
+.ld-console :is(.ld-token-dscExpressionBracket, .ld-token-dscExpressionBracket *) { color: var(--ld-teal); }
+.ld-console :is(.ld-token-dscExpressionPunctuation, .ld-token-dscExpressionPunctuation *) { color: var(--ld-mist); }
+.ld-console :is(.ld-token-dscExpressionFunction, .ld-token-dscExpressionFunction *) { color: var(--ld-amber); }
+.ld-console :is(.ld-token-dscExpressionNamespace, .ld-token-dscExpressionNamespace *, .ld-token-type, .ld-token-type *) { color: #7fdbe3; }
+.ld-console :is(.ld-token-dscExpressionProperty, .ld-token-dscExpressionProperty *) { color: #7fdbe3; }
+.ld-console :is(.ld-token-parameter, .ld-token-parameter *, .ld-token-variable, .ld-token-variable *) { color: var(--ld-sky); }
+.ld-console :is(.ld-token-string, .ld-token-string *) { color: #b9e6c9; }
+.ld-console :is(.ld-token-number, .ld-token-number *, .ld-token-keyword, .ld-token-keyword *) { color: var(--ld-coral); }
+
 .ld-c-dim { color: var(--ld-mist); }
 .ld-c-key { color: var(--ld-teal); }
 .ld-c-str { color: var(--ld-amber); }
