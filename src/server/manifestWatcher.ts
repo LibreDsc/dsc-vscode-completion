@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { Log } from '../types';
+import { DirectoryWatch, directoryIdentity } from './directoryWatch';
 
 const MANIFEST_PATTERN = /\.dsc\.(resource|adaptedResource|manifests)\.(json|ya?ml)$/i;
 const WATCH_DEBOUNCE_MS = 2000;
@@ -46,7 +47,7 @@ function sameSignatures(a: Map<string, Signature>, b: Map<string, Signature>): b
 }
 
 interface Watched {
-    watcher: fs.FSWatcher;
+    watch: DirectoryWatch;
     /** The manifests as they were when they were last looked at. */
     known: Map<string, Signature>;
 }
@@ -62,7 +63,6 @@ interface Watched {
  */
 export class ManifestWatcher {
     private readonly watched = new Map<string, Watched>();
-    private watchedKey = '';
     private timer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
@@ -71,32 +71,80 @@ export class ManifestWatcher {
         private readonly debounceMs = WATCH_DEBOUNCE_MS,
     ) {}
 
+    /**
+     * Brings the watches in line with the directories the registry knows now. A directory that
+     * was removed or replaced since it was first watched, or whose watch failed, is watched anew:
+     * the old watch no longer reports what happens in it.
+     */
     update(): void {
-        const directories = this.registry.getWatchDirectories().sort();
-        const key = directories.join('|');
-        if (key === this.watchedKey) {
-            return;
-        }
-        this.watchedKey = key;
-        this.closeWatchers();
-        for (const directory of directories) {
-            try {
-                const entry: Watched = {
-                    known: manifestSignatures(directory),
-                    watcher: fs.watch(directory, { persistent: false }, (_event, fileName) => {
-                        this.changed(directory, entry, fileName === null ? undefined : fileName.toString());
-                    }),
-                };
-                entry.watcher.on('error', error => this.log.debug(`Stopped watching ${directory}: ${error instanceof Error ? error.message : String(error)}`));
-                this.watched.set(directory, entry);
-            } catch (error) {
-                this.log.debug(`Could not watch ${directory}: ${error instanceof Error ? error.message : String(error)}`);
+        const directories = new Set(this.registry.getWatchDirectories());
+        let changed = false;
+
+        for (const [directory, entry] of this.watched) {
+            if (!directories.has(directory)) {
+                entry.watch.close();
+                this.watched.delete(directory);
+                changed = true;
+            } else if (!entry.watch.isCurrent()) {
+                this.rewatch(directory, entry);
+                changed = true;
             }
         }
-        this.log.debug(`Watching ${this.watched.size} director${this.watched.size === 1 ? 'y' : 'ies'} for resource manifest changes`);
+        for (const directory of directories) {
+            if (!this.watched.has(directory) && this.watch(directory)) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.log.debug(`Watching ${this.watched.size} director${this.watched.size === 1 ? 'y' : 'ies'} for resource manifest changes`);
+        }
+    }
+
+    /** Starts watching a directory. Returns the watch, or undefined when the directory isn't there or can't be watched. */
+    private watch(directory: string): Watched | undefined {
+        // A directory that isn't there (yet) is tried again on the next update.
+        if (directoryIdentity(directory) === undefined) {
+            return undefined;
+        }
+        try {
+            const entry: Watched = {
+                known: manifestSignatures(directory),
+                watch: new DirectoryWatch(
+                    directory,
+                    fileName => this.changed(directory, entry, fileName),
+                    error => this.log.debug(`Stopped watching ${directory}: ${error instanceof Error ? error.message : String(error)}`),
+                ),
+            };
+            this.watched.set(directory, entry);
+            return entry;
+        } catch (error) {
+            this.log.debug(`Could not watch ${directory}: ${error instanceof Error ? error.message : String(error)}`);
+            return undefined;
+        }
+    }
+
+    /**
+     * Replaces a watch that no longer reports anything. What happened in the directory in the
+     * meantime went unnoticed, so the registry is refreshed when its manifests are not the same.
+     */
+    private rewatch(directory: string, stale: Watched): void {
+        stale.watch.close();
+        this.watched.delete(directory);
+        const current = this.watch(directory)?.known ?? new Map<string, Signature>();
+        if (!sameSignatures(current, stale.known)) {
+            this.schedule(directory);
+        }
     }
 
     private changed(directory: string, entry: Watched, fileName: string | undefined): void {
+        if (this.watched.get(directory) !== entry) {
+            return;
+        }
+        if (!entry.watch.isCurrent()) {
+            // The directory itself was removed or replaced.
+            this.rewatch(directory, entry);
+            return;
+        }
         if (fileName === undefined) {
             // Some platforms don't say which file it was; look at all manifests.
             const current = manifestSignatures(directory);
@@ -136,11 +184,7 @@ export class ManifestWatcher {
 
     private closeWatchers(): void {
         for (const entry of this.watched.values()) {
-            try {
-                entry.watcher.close();
-            } catch {
-                // Already closed.
-            }
+            entry.watch.close();
         }
         this.watched.clear();
     }

@@ -20,7 +20,8 @@ import { IncludeFileChecker, collectIncludePaths } from '../language/includePath
 import { parse } from '../language/yamlDoc';
 import { ExpressionParseResult } from '../types';
 import { ServerContext, displayName, isDscTextDocument, isJsonTextDocument, toRange } from './context';
-import { checkIncludeFiles, includeBaseDirectory } from './documentLinks';
+import { checkIncludeFiles, includeBaseDirectory, resolveIncludePath } from './documentLinks';
+import { IncludeWatcher } from './includeWatcher';
 
 export const DIAGNOSTIC_SOURCE = 'dsc';
 const DEBOUNCE_MS = 350;
@@ -39,12 +40,14 @@ interface Fix {
 }
 
 interface DiagnosticData {
+    /** The version of the document the edits of the fixes were worked out for. */
+    version: number;
     fixes: Fix[];
 }
 
-function fixesOf(diagnostic: Diagnostic): Fix[] | undefined {
-    const data = diagnostic.data as Partial<DiagnosticData> | undefined;
-    return data && Array.isArray(data.fixes) ? data.fixes : undefined;
+function dataOf(diagnostic: Diagnostic | undefined): DiagnosticData | undefined {
+    const data = diagnostic?.data as Partial<DiagnosticData> | undefined;
+    return data && Array.isArray(data.fixes) && typeof data.version === 'number' ? data as DiagnosticData : undefined;
 }
 
 function sameRange(a: Range, b: Range): boolean {
@@ -58,10 +61,20 @@ export class DiagnosticsFeature {
     private readonly controllers = new Map<string, AbortController>();
     /** What was last reported per document, for clients that don't send a problem's `data` back. */
     private readonly published = new Map<string, Diagnostic[]>();
+    /** Validates a document again when a file it includes appears or disappears. */
+    private readonly includes: IncludeWatcher;
 
-    constructor(private readonly ctx: ServerContext) {}
+    constructor(private readonly ctx: ServerContext) {
+        this.includes = new IncludeWatcher(ctx.log, uri => {
+            const document = ctx.documents.get(uri);
+            if (document) {
+                this.schedule(document);
+            }
+        });
+    }
 
     dispose(): void {
+        this.includes.dispose();
         for (const timer of this.timers.values()) {
             clearTimeout(timer);
         }
@@ -85,6 +98,7 @@ export class DiagnosticsFeature {
         }
         this.controllers.get(uri)?.abort();
         this.controllers.delete(uri);
+        this.includes.delete(uri);
         if (this.published.delete(uri)) {
             void this.ctx.connection.sendDiagnostics({ uri, diagnostics: [] });
         }
@@ -166,6 +180,7 @@ export class DiagnosticsFeature {
                 if (controller.signal.aborted || this.isStale(uri, version)) {
                     return;
                 }
+                this.includes.set(uri, new Map(safePaths.map(rawPath => [resolveIncludePath(baseDir, rawPath), existing.get(rawPath) === true])));
                 includeChecker = {
                     baseDir,
                     fileExists: (_dir, rawPath) => existing.get(rawPath) === true,
@@ -205,6 +220,7 @@ export class DiagnosticsFeature {
             }
             if (spec.fixes && spec.fixes.length > 0) {
                 const data: DiagnosticData = {
+                    version,
                     fixes: spec.fixes.map(fix => ({
                         title: fix.title,
                         edits: fix.edits.map(edit => ({ range: toRange(document, edit), newText: edit.newText })),
@@ -242,21 +258,28 @@ export class DiagnosticsFeature {
     provideCodeActions(params: CodeActionParams): CodeAction[] {
         const uri = params.textDocument.uri;
         const published = this.published.get(uri) ?? [];
+        const version = this.ctx.documents.get(uri)?.version;
+        const versioned = this.ctx.capabilities().workspace?.workspaceEdit?.documentChanges === true;
         const actions: CodeAction[] = [];
 
         for (const diagnostic of params.context.diagnostics) {
             if (diagnostic.source !== DIAGNOSTIC_SOURCE) {
                 continue;
             }
-            const fixes = fixesOf(diagnostic)
-                ?? fixesOf(published.find(candidate => candidate.code === diagnostic.code && sameRange(candidate.range, diagnostic.range)) ?? diagnostic)
-                ?? [];
+            const data = dataOf(diagnostic)
+                ?? dataOf(published.find(candidate => candidate.code === diagnostic.code && sameRange(candidate.range, diagnostic.range)));
+            // The edits of a fix point into the text the problem was found in. While the document
+            // has changed and was not checked again, they would land somewhere else: no fix then.
+            const fixes = data && version !== undefined && data.version === version ? data.fixes : [];
             for (const fix of fixes) {
                 actions.push({
                     title: fix.title,
                     kind: CodeActionKind.QuickFix,
                     diagnostics: [diagnostic],
-                    edit: { changes: { [uri]: fix.edits } },
+                    // With a version the client refuses the edit when the document changed after all.
+                    edit: versioned && version !== undefined
+                        ? { documentChanges: [{ textDocument: { uri, version }, edits: fix.edits }] }
+                        : { changes: { [uri]: fix.edits } },
                     isPreferred: fixes.length === 1,
                 });
             }

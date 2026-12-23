@@ -11,6 +11,19 @@ export const DSC_FILE_PATTERN = /\.dsc(\.config)?\.(ya?ml|json)$/i;
 
 export const DSC_LANGUAGE_IDS: readonly string[] = ['yaml', 'json', 'jsonc'];
 
+const FILE_EXTENSIONS: Record<string, string[]> = { yaml: ['yaml', 'yml'], json: ['json'], jsonc: ['json'] };
+
+/**
+ * The files of {@link DSC_FILE_PATTERN} as glob patterns, per language. A glob tells upper case
+ * from lower case and the file pattern doesn't, so every letter is written both ways.
+ */
+export function documentGlobs(): { language: string; pattern: string }[] {
+    const anyCase = (text: string): string => text.replace(/[a-z]/gi, letter => `[${letter.toLowerCase()}${letter.toUpperCase()}]`);
+    return Object.entries(FILE_EXTENSIONS).flatMap(([language, extensions]) =>
+        extensions.flatMap(extension =>
+            ['.dsc', '.dsc.config'].map(stem => ({ language, pattern: `**/*${anyCase(`${stem}.${extension}`)}` }))));
+}
+
 export function isJsonLanguage(languageId: string): boolean {
     return languageId === 'json' || languageId === 'jsonc';
 }

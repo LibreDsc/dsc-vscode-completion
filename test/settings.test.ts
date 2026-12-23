@@ -6,7 +6,7 @@ import { describe, it } from 'mocha';
 import { knowledgeOf } from '../src/knowledge';
 import { buildModel, collectTypeNames } from '../src/language/docModel';
 import { parse } from '../src/language/yamlDoc';
-import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, readSettings, settingsFromObject } from '../src/settings';
+import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, documentGlobs, readSettings, settingsFromObject } from '../src/settings';
 import { resource } from './helpers';
 
 describe('Settings', () => {
@@ -51,6 +51,28 @@ describe('Settings', () => {
         }
         for (const name of ['a.yaml', 'dsc.yaml', 'a.dsc.resource.json', 'a.dsc.yaml.bak']) {
             assert.ok(!DSC_FILE_PATTERN.test(name), name);
+        }
+    });
+
+    it('selects the same files for the language server, whatever the case of their name', () => {
+        // The patterns only use `**/*` and character classes, which read the same in a regular expression.
+        const matchers = documentGlobs().map(({ language, pattern }) => ({
+            language,
+            pattern: new RegExp(`^${pattern.replace(/\./g, '\\.').replace('**/*', '.*')}$`),
+        }));
+        const selects = (language: string, name: string): boolean =>
+            matchers.some(matcher => matcher.language === language && matcher.pattern.test(name));
+
+        for (const name of ['/f/a.dsc.yaml', '/f/a.dsc.yml', '/f/a.dsc.config.yaml', '/f/A.DSC.CONFIG.YML', '/f/a.Dsc.Yaml']) {
+            assert.ok(DSC_FILE_PATTERN.test(name) && selects('yaml', name), name);
+            assert.ok(!selects('json', name), name);
+        }
+        for (const name of ['/f/a.dsc.json', '/f/a.dsc.config.json', '/f/A.DSC.CONFIG.JSON']) {
+            assert.ok(DSC_FILE_PATTERN.test(name) && selects('json', name) && selects('jsonc', name), name);
+            assert.ok(!selects('yaml', name), name);
+        }
+        for (const name of ['/f/a.yaml', '/f/dsc.yaml', '/f/a.dsc.resource.json', '/f/a.dsc.yaml.bak', '/f/a.dscxyaml']) {
+            assert.ok(!selects('yaml', name) && !selects('json', name), name);
         }
     });
 });

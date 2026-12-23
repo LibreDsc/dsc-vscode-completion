@@ -2,17 +2,10 @@
 // Licensed under the MIT License.
 
 import * as vscode from 'vscode';
-import { DSC_FILE_PATTERN, DSC_LANGUAGE_IDS, Settings, isJsonLanguage, readSettings } from './settings';
+import { DSC_FILE_PATTERN, DSC_LANGUAGE_IDS, Settings, documentGlobs, isJsonLanguage, readSettings } from './settings';
 
-/** The documents the language server is asked about. */
-export const DOCUMENT_SELECTOR: { language: string; pattern: string }[] = [
-    { language: 'yaml', pattern: '**/*.dsc.{yaml,yml}' },
-    { language: 'yaml', pattern: '**/*.dsc.config.{yaml,yml}' },
-    { language: 'json', pattern: '**/*.dsc.json' },
-    { language: 'json', pattern: '**/*.dsc.config.json' },
-    { language: 'jsonc', pattern: '**/*.dsc.json' },
-    { language: 'jsonc', pattern: '**/*.dsc.config.json' },
-];
+/** The documents the language server is asked about: the same ones {@link isDscDocument} accepts. */
+export const DOCUMENT_SELECTOR: { language: string; pattern: string }[] = documentGlobs();
 
 export function isDscDocument(document: vscode.TextDocument): boolean {
     return DSC_LANGUAGE_IDS.includes(document.languageId) && DSC_FILE_PATTERN.test(document.fileName);

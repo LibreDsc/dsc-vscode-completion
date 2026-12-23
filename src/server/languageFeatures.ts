@@ -20,6 +20,7 @@ import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { CompletionKind, CompletionSpec, getCompletions } from '../language/completions';
 import { buildModel } from '../language/docModel';
 import { expressionAt, getHover, getSignatureHelp } from '../language/hover';
+import { snippetToPlainText } from '../language/snippets';
 import { parse, rangeOf } from '../language/yamlDoc';
 import { ExpressionParseResult } from '../types';
 import { ServerContext, isDscTextDocument, isJsonTextDocument, localFilePath, toRange } from './context';
@@ -110,14 +111,20 @@ export async function provideCompletion(ctx: ServerContext, params: CompletionPa
 
     ctx.log.trace(`Providing ${specs.length} completion(s)`);
     const retriggerCommand = ctx.options().retriggerCommand;
+    // A client that can't insert snippets would write the tab stops and placeholders out as text.
+    const snippets = ctx.capabilities().textDocument?.completion?.completionItem?.snippetSupport === true;
     return specs.map(spec => {
+        const asSnippet = spec.isSnippet === true && snippets;
         const item: CompletionItem = {
             label: spec.label,
             kind: KINDS[spec.kind],
             detail: spec.detail,
             documentation: markdown(spec.documentation),
-            insertTextFormat: spec.isSnippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
-            textEdit: { range: toRange(document, spec.replace), newText: spec.insertText },
+            insertTextFormat: asSnippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
+            textEdit: {
+                range: toRange(document, spec.replace),
+                newText: spec.isSnippet && !snippets ? snippetToPlainText(spec.insertText) : spec.insertText,
+            },
             filterText: spec.filterText,
             sortText: spec.sortText,
             preselect: spec.preselect,
@@ -193,11 +200,15 @@ export function provideSignatureHelp(ctx: ServerContext, params: SignatureHelpPa
         if (!spec) {
             return null;
         }
+        // A parameter is pointed out by where it is in the label, or by its text for a client that can't take that.
+        const offsets = ctx.capabilities().textDocument?.signatureHelp?.signatureInformation?.parameterInformation?.labelOffsetSupport === true;
         return {
             signatures: [{
                 label: spec.label,
                 documentation: markdown(spec.documentation),
-                parameters: spec.parameters.map(range => ({ label: [range.start, range.end] })),
+                parameters: spec.parameters.map(range => ({
+                    label: offsets ? [range.start, range.end] : spec.label.substring(range.start, range.end),
+                })),
             }],
             activeSignature: 0,
             activeParameter: spec.activeParameter,

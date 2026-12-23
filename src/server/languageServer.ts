@@ -99,6 +99,7 @@ export class DscLanguageServer {
     private capabilities: ClientCapabilities = {};
     private started = false;
     private disposed = false;
+    private disposing: Promise<void> | undefined;
     private canResolve = false;
     private lastStatus: string | undefined;
     private settingsReady!: () => void;
@@ -174,7 +175,11 @@ export class DscLanguageServer {
         connection.onInitialized(() => {
             void this.initialized();
         });
+        // Shutting down waits for the dsc processes to be gone; an exit without it still stops them.
         connection.onShutdown(() => this.dispose());
+        connection.onExit(() => {
+            void this.dispose();
+        });
 
         connection.onCompletion((params, token) => provideCompletion(ctx, params, token));
         connection.onHover((params, token) => provideHover(ctx, params, token));
@@ -189,7 +194,8 @@ export class DscLanguageServer {
         connection.onDidChangeConfiguration(change => {
             void this.configurationChanged(change.settings);
         });
-        // An included file was created or removed: whether an include path exists may have changed.
+        // An included file was created or removed in the workspace: whether an include path exists
+        // may have changed. Included files outside the workspace are watched by the server itself.
         connection.onDidChangeWatchedFiles(() => this.diagnostics.validateAll());
 
         // The server is started for any client that asks, but dsc is only started once a
@@ -268,16 +274,18 @@ export class DscLanguageServer {
         this.sendStatus();
     }
 
-    private dispose(): void {
-        if (this.disposed) {
-            return;
+    /** Stops everything, the dsc processes that are still running included, and resolves when those are gone. */
+    private dispose(): Promise<void> {
+        if (!this.disposing) {
+            this.disposed = true;
+            this.refreshSemanticTokens.cancel();
+            this.refreshCodeLenses.cancel();
+            this.diagnostics.dispose();
+            this.watcher.dispose();
+            this.registry.dispose();
+            this.disposing = this.cli.dispose();
         }
-        this.disposed = true;
-        this.refreshSemanticTokens.cancel();
-        this.refreshCodeLenses.cancel();
-        this.diagnostics.dispose();
-        this.watcher.dispose();
-        this.registry.dispose();
+        return this.disposing;
     }
 
     // ------------------------------------------------------------------------
@@ -396,17 +404,18 @@ export class DscLanguageServer {
     private async runContext(params: RunContextParams): Promise<RunContextResult> {
         await this.whenReady;
         this.ensureStarted();
+        const types = (Array.isArray(params?.types) ? params.types : []).filter((type): type is string => typeof type === 'string');
+        // Everything that takes time comes first. The status and the resources are read after it, in
+        // one go: an answer that was put together earlier could be older than a status notification
+        // that was sent in the meantime, and the client would take the old one for the latest.
+        const [securityHost] = await Promise.all([this.securityContext.get(), this.registry.settle(types)]);
         const resources = new Map<string, ResourceInfo>();
-        for (const type of Array.isArray(params?.types) ? params.types : []) {
-            const resource = typeof type === 'string' ? this.registry.getResource(type) : undefined;
+        for (const type of types) {
+            const resource = this.registry.getResource(type);
             if (resource) {
                 resources.set(resource.type.toLowerCase(), resource);
             }
         }
-        return {
-            status: this.status(),
-            resources: [...resources.values()],
-            securityHost: await this.securityContext.get(),
-        };
+        return { status: this.status(), resources: [...resources.values()], securityHost };
     }
 }

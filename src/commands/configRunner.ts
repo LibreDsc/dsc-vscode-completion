@@ -16,7 +16,7 @@ import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequiremen
 import { ParsedDocument, parse } from '../language/yamlDoc';
 import { Logger } from '../logger';
 import { ServerStatus } from '../protocol';
-import { DscKnowledge, PathSegment } from '../types';
+import { DscKnowledge, PathSegment, ResourceInfo } from '../types';
 
 const OPERATION_TITLES: Record<Operation, string> = {
     get: 'Reading the current state',
@@ -353,6 +353,20 @@ export class ConfigRunner {
         }
     }
 
+    /**
+     * A resource as the server knows it now. What was known when the command started can be less:
+     * discovery, or the lookup of this resource's schema, may have finished while dsc was running.
+     */
+    private async resourceNow(run: Run, type: string): Promise<ResourceInfo | undefined> {
+        try {
+            const context = await this.server.runContext([type]);
+            return knowledgeOf(context.resources).getResource(type) ?? run.knowledge.getResource(type);
+        } catch (error) {
+            this.log.debug(`The DSC language server did not answer; using what was known about ${type}: ${error instanceof Error ? error.message : String(error)}`);
+            return run.knowledge.getResource(type);
+        }
+    }
+
     /** Reads the current state of one instance and shows it, or writes it into the instance's properties. */
     async instanceState(mode: 'show' | 'insert', target: unknown, instancePath: unknown): Promise<void> {
         if (!Array.isArray(instancePath)) {
@@ -405,6 +419,8 @@ export class ConfigRunner {
             return;
         }
 
+        const resource = instance.type ? await this.resourceNow(run, instance.type) : undefined;
+
         // The document may have changed while dsc was running; look the instance up again.
         const current = parse(document.getText(), isJson);
         const currentInstance = instanceAtPath(buildModel(current, run.knowledge), instancePath as PathSegment[]);
@@ -412,7 +428,6 @@ export class ConfigRunner {
             void vscode.window.showWarningMessage('The document changed while dsc was running. Nothing was inserted.');
             return;
         }
-        const resource = instance.type ? run.knowledge.getResource(instance.type) : undefined;
         let properties = writableState(flat[0].result.actualState, resource?.schema);
         if (Object.keys(properties).length === 0) {
             // The schema and the reported state don't line up; fall back to everything that isn't a result property.

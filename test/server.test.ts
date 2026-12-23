@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { after, before, describe, it } from 'mocha';
 import {
+    ClientCapabilities,
     CodeAction,
     CodeLens,
     CompletionItem,
@@ -22,6 +23,7 @@ import {
     SignatureHelp,
     StreamMessageReader,
     StreamMessageWriter,
+    TextDocumentEdit,
     createProtocolConnection,
 } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
@@ -114,12 +116,14 @@ class TestClient {
         this.connection.listen();
     }
 
-    async initialize(options: DscInitializationOptions = {}): Promise<InitializeResult> {
+    /** @param capabilities What the client says it can do, on top of sending a problem's `data` back. */
+    async initialize(options: DscInitializationOptions = {}, capabilities: ClientCapabilities = {}): Promise<InitializeResult> {
         this.initializeResult = await this.connection.sendRequest('initialize', {
             processId: process.pid,
             rootUri: null,
             capabilities: {
-                textDocument: { publishDiagnostics: { dataSupport: true } },
+                ...capabilities,
+                textDocument: { ...capabilities.textDocument, publishDiagnostics: { dataSupport: true } },
             },
             initializationOptions: options,
         }) as InitializeResult;
@@ -287,6 +291,37 @@ describe('Language server over standard input and output', function () {
         assert.deepStrictEqual(again[0].edit, actions[0].edit);
     });
 
+    it('offers no quick fix while the document changed and was not checked again', async () => {
+        const document = uri('stale.dsc.yaml');
+        client.open(document, 'yaml', DOCUMENT);
+        const before = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        const unused = before.find(diagnostic => markdownOf(diagnostic.message).includes('unused'))!;
+        const ask = (diagnostic: Diagnostic): Promise<CodeAction[]> => client.request<CodeAction[]>('textDocument/codeAction', {
+            textDocument: { uri: document },
+            range: diagnostic.range,
+            context: { diagnostics: [diagnostic] },
+        });
+        const original = (await ask(unused)).find(action => action.edit)?.edit?.changes?.[document];
+        assert.ok(original && original.length > 0, 'expected a quick fix to begin with');
+
+        // A line is added above the problem: the edits of the fix now point one line too high.
+        client.replace(document, `# A comment\n${DOCUMENT}`);
+        assert.deepStrictEqual((await ask(unused)).filter(action => action.edit), []);
+        assert.deepStrictEqual((await ask({ ...unused, data: undefined })).filter(action => action.edit), []);
+
+        const after = await client.waitForDiagnostics(document, params => params.version === 2);
+        const moved = after.find(diagnostic => markdownOf(diagnostic.message).includes('unused'))!;
+        assert.strictEqual(moved.range.start.line, unused.range.start.line + 1);
+        const edits = (await ask(moved)).find(action => action.edit)?.edit?.changes?.[document];
+        assert.ok(edits && edits.length > 0, 'expected the quick fix to be back');
+        // The same fix, one line further down.
+        assert.deepStrictEqual(
+            edits.map(edit => [edit.range.start.line, edit.range.end.line, edit.newText]),
+            original.map(edit => [edit.range.start.line + 1, edit.range.end.line + 1, edit.newText]),
+        );
+        client.close(document);
+    });
+
     it('checks a document again when it changes, and takes the problems away when it is closed', async () => {
         const document = uri('changing.dsc.yaml');
         client.open(document, 'yaml', DOCUMENT);
@@ -317,6 +352,9 @@ describe('Language server over standard input and output', function () {
         assert.ok(resources.textEdit && 'range' in resources.textEdit, 'expected a text edit with a range');
         // No client command was announced, so nothing asks the editor to open the list again.
         assert.ok(items.every(item => item.command === undefined));
+        // This client didn't say it can insert snippets, so it gets none: no tab stops, no placeholders.
+        const snippetLike = items.filter(item => item.insertTextFormat === 2 || /\$\d|\$\{\d/.test(item.textEdit?.newText ?? ''));
+        assert.deepStrictEqual(snippetLike.map(item => item.label), []);
     });
 
     it('suggests functions inside an expression', async () => {
@@ -357,6 +395,10 @@ describe('Language server over standard input and output', function () {
         assert.ok(help && help.signatures.length === 1, 'expected one signature');
         assert.ok(help.signatures[0].label.startsWith('concat'));
         assert.strictEqual(help.activeParameter, 1);
+        // This client didn't say it can take a parameter as a place in the label, so it gets the text.
+        const labels = help.signatures[0].parameters?.map(parameter => parameter.label) ?? [];
+        assert.ok(labels.length > 0 && labels.every(label => typeof label === 'string' && label.length > 0), JSON.stringify(labels));
+        assert.ok(labels.every(label => help.signatures[0].label.includes(label as string)));
     });
 
     it('highlights the parts of an expression', async () => {
@@ -395,6 +437,24 @@ describe('Language server over standard input and output', function () {
         assert.strictEqual(URI.parse(links[0].target!).fsPath.toLowerCase(), path.join(home, 'included.dsc.yaml').toLowerCase());
     });
 
+    it('notices that an included file appeared or disappeared, without help from the client', async () => {
+        // This client watches no files, and the document is in no workspace.
+        const document = uri('include.dsc.yaml');
+        const missing = (diagnostics: Diagnostic[]): string[] => diagnostics
+            .filter(diagnostic => diagnostic.code === 'missingIncludeFile')
+            .map(diagnostic => markdownOf(diagnostic.message));
+        const first = await client.waitForDiagnostics(document, params => missing(params.diagnostics).length > 0);
+        assert.strictEqual(missing(first).length, 1);
+        assert.ok(missing(first)[0].includes('missing.dsc.yaml'));
+
+        fs.writeFileSync(path.join(home, 'missing.dsc.yaml'), 'resources: []\n');
+        await client.waitForDiagnostics(document, params => missing(params.diagnostics).length === 0);
+
+        fs.rmSync(path.join(home, 'included.dsc.yaml'));
+        const last = await client.waitForDiagnostics(document, params => missing(params.diagnostics).length > 0);
+        assert.ok(missing(last)[0].includes('included.dsc.yaml'));
+    });
+
     it('stays silent in a file that is not a configuration document', async () => {
         const document = uri('plain.yaml');
         client.open(document, 'yaml', DOCUMENT);
@@ -418,6 +478,77 @@ describe('Language server over standard input and output', function () {
 
     it('writes nothing but the protocol to standard output', () => {
         assert.deepStrictEqual(client.protocolErrors, []);
+    });
+});
+
+describe('Language server for a client that can do more', function () {
+    this.timeout(60000);
+
+    let home: string;
+    let client: TestClient;
+    let document: string;
+
+    before(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
+        client = new TestClient(home);
+        await client.initialize({}, {
+            textDocument: {
+                completion: { completionItem: { snippetSupport: true } },
+                signatureHelp: { signatureInformation: { parameterInformation: { labelOffsetSupport: true } } },
+            },
+            workspace: { workspaceEdit: { documentChanges: true } },
+        });
+        document = URI.file(path.join(home, 'capable.dsc.yaml')).toString();
+        client.open(document, 'yaml', DOCUMENT);
+    });
+
+    after(async () => {
+        await client.stop();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('suggests snippets', async () => {
+        const sections = URI.file(path.join(home, 'sections.dsc.yaml')).toString();
+        client.open(sections, 'yaml', '$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json\n');
+        const items = await client.request<CompletionItem[] | null>('textDocument/completion', {
+            textDocument: { uri: sections },
+            position: { line: 1, character: 0 },
+            context: { triggerKind: 1 },
+        });
+        const snippets = (items ?? []).filter(item => item.insertTextFormat === 2);
+        assert.ok(snippets.length > 0, 'expected snippets');
+        assert.ok(snippets.some(item => /\$\d|\$\{\d/.test(item.textEdit?.newText ?? '')), 'expected a tab stop or a placeholder');
+    });
+
+    it('points a parameter out by its place in the signature', async () => {
+        const help = await client.request<SignatureHelp | null>('textDocument/signatureHelp', {
+            textDocument: { uri: document },
+            position: positionAfter(DOCUMENT, "concat('web-', "),
+        });
+        assert.ok(help && help.signatures.length === 1, 'expected one signature');
+        const signature = help.signatures[0];
+        assert.ok(signature.parameters && signature.parameters.length > 0);
+        for (const parameter of signature.parameters) {
+            assert.ok(Array.isArray(parameter.label), JSON.stringify(parameter.label));
+            const [start, end] = parameter.label as [number, number];
+            assert.ok(start < end && end <= signature.label.length);
+        }
+    });
+
+    it('ties a quick fix to the version of the document it was worked out for', async () => {
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        const unused = diagnostics.find(diagnostic => markdownOf(diagnostic.message).includes('unused'))!;
+        const actions = await client.request<CodeAction[]>('textDocument/codeAction', {
+            textDocument: { uri: document },
+            range: unused.range,
+            context: { diagnostics: [unused] },
+        });
+        const edit = actions.find(action => action.edit)?.edit;
+        assert.ok(edit?.documentChanges && edit.documentChanges.length === 1, 'expected a versioned edit');
+        assert.strictEqual(edit.changes, undefined);
+        const change = edit.documentChanges[0] as TextDocumentEdit;
+        assert.deepStrictEqual(change.textDocument, { uri: document, version: 1 });
+        assert.ok(change.edits.length > 0);
     });
 });
 

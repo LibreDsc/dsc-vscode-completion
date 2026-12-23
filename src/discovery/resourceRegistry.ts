@@ -609,6 +609,30 @@ export class ResourceRegistry implements DscKnowledge {
     }
 
     /**
+     * Resolves once the registry knows what it can find out soon about these types: dsc has listed
+     * its resources, when that is under way, and the schema of every type that was listed without
+     * one has been asked for. It does not wait for the adapters, which can take minutes; a type
+     * that only an adapter knows is there once its adapter has answered.
+     */
+    async settle(types: string[]): Promise<void> {
+        const running = this.running;
+        if (running && !this.coreListed) {
+            let subscription: { dispose(): void } | undefined;
+            const listed = new Promise<void>(resolve => {
+                subscription = this.onDidChange(() => {
+                    if (this.coreListed || this.state !== 'loading') {
+                        resolve();
+                    }
+                });
+            });
+            // The run ends without a listing when dsc can't be found or fails.
+            await Promise.race([listed, running]);
+            subscription?.dispose();
+        }
+        await Promise.all(types.map(type => this.getResource(type) ? this.ensureSchema(type) : this.probe(type)));
+    }
+
+    /**
      * Asks dsc about a type the registry doesn't know, once per session. This catches resources
      * that were installed after the adapters were last asked.
      */

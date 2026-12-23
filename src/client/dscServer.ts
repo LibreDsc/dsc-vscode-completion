@@ -29,24 +29,29 @@ const DEBUG_PORT = 6009;
  * to know about the dsc installation.
  */
 export class DscServer implements vscode.Disposable {
-    private readonly client: LanguageClient;
+    private readonly serverModule: string;
     private readonly changed = new vscode.EventEmitter<void>();
     private current: ServerStatus = IDLE_STATUS;
-    private starting: Promise<void> | undefined;
+    /** The client, once the server it talks to is up. A start that failed leaves nothing here. */
+    private starting: Promise<LanguageClient> | undefined;
     private stopping: Promise<void> | undefined;
 
     /** Fires when {@link status} changed. */
     readonly onDidChangeStatus = this.changed.event;
 
     constructor(context: vscode.ExtensionContext, private readonly log: Logger) {
-        const module = context.asAbsolutePath(path.join('out', 'server.js'));
+        this.serverModule = context.asAbsolutePath(path.join('out', 'server.js'));
+    }
+
+    private createClient(): LanguageClient {
+        const module = this.serverModule;
         const serverOptions: ServerOptions = {
             run: { module, transport: TransportKind.ipc },
             debug: { module, transport: TransportKind.ipc, options: { execArgv: ['--nolazy', `--inspect=${DEBUG_PORT}`] } },
         };
         const clientOptions: LanguageClientOptions = {
             documentSelector: DOCUMENT_SELECTOR,
-            outputChannel: log.channel,
+            outputChannel: this.log.channel,
             initializationOptions: (): DscInitializationOptions => ({
                 settings: settingsSection(),
                 runCommands: true,
@@ -55,9 +60,10 @@ export class DscServer implements vscode.Disposable {
                 logNotifications: true,
             }),
         };
-        this.client = new LanguageClient('dsc', 'Microsoft DSC', serverOptions, clientOptions);
-        this.client.onNotification(STATUS_NOTIFICATION, (status: ServerStatus) => this.setStatus(status));
-        this.client.onNotification(LOG_NOTIFICATION, (params: LogParams) => this.log.write(params.level, params.message));
+        const client = new LanguageClient('dsc', 'Microsoft DSC', serverOptions, clientOptions);
+        client.onNotification(STATUS_NOTIFICATION, (status: ServerStatus) => this.setStatus(status));
+        client.onNotification(LOG_NOTIFICATION, (params: LogParams) => this.log.write(params.level, params.message));
+        return client;
     }
 
     /** What the server last reported about the dsc installation. */
@@ -72,29 +78,43 @@ export class DscServer implements vscode.Disposable {
 
     /**
      * Starts the server, the first time it is called. The extension is activated for every YAML and
-     * JSON file, so the server is only started once a configuration document is in play.
+     * JSON file, so the server is only started once a configuration document is in play. After a
+     * start that failed, the next call tries again.
      */
-    start(): Promise<void> {
+    async start(): Promise<void> {
+        await this.running();
+    }
+
+    /** The client of the running server; starts the server when that hasn't happened yet. */
+    private running(): Promise<LanguageClient> {
         if (this.stopping) {
             return Promise.reject(new Error('The DSC language server was stopped.'));
         }
         if (!this.starting) {
             this.log.info('Starting the DSC language server');
-            this.starting = this.client.start().catch(error => {
+            const client = this.createClient();
+            const starting: Promise<LanguageClient> = client.start().then(() => client, error => {
                 this.log.error('The DSC language server could not be started', error);
+                // A client whose start failed can't be started again. Forget it, so that the next
+                // document or command tries with a new one instead of getting this failure back.
+                if (this.starting === starting) {
+                    this.starting = undefined;
+                }
+                client.dispose().catch(() => undefined);
                 throw error;
             });
+            this.starting = starting;
             // The failure is logged; callers that wait for the start see it themselves.
-            this.starting.catch(() => undefined);
+            starting.catch(() => undefined);
         }
         return this.starting;
     }
 
     /** What is needed to run a document: the state of dsc, and what is known about the resources the document uses. */
     async runContext(types: string[]): Promise<RunContextResult> {
-        await this.start();
+        const client = await this.running();
         const params: RunContextParams = { types };
-        const result = await this.client.sendRequest<RunContextResult>(RUN_CONTEXT_REQUEST, params);
+        const result = await client.sendRequest<RunContextResult>(RUN_CONTEXT_REQUEST, params);
         this.setStatus(result.status);
         return result;
     }
@@ -110,8 +130,8 @@ export class DscServer implements vscode.Disposable {
     }
 
     private async execute(command: string): Promise<ServerStatus> {
-        await this.start();
-        const status = await this.client.sendRequest(ExecuteCommandRequest.type, { command, arguments: [] }) as ServerStatus | undefined;
+        const client = await this.running();
+        const status = await client.sendRequest(ExecuteCommandRequest.type, { command, arguments: [] }) as ServerStatus | undefined;
         if (status) {
             this.setStatus(status);
         }
@@ -126,8 +146,7 @@ export class DscServer implements vscode.Disposable {
                 ? Promise.resolve()
                 : (async () => {
                     try {
-                        await starting;
-                        await this.client.stop();
+                        await (await starting).stop();
                     } catch {
                         // It never started, or it is gone already.
                     }

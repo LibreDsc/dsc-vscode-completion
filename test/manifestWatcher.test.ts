@@ -16,7 +16,9 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 describe('Manifest watcher', function () {
     this.timeout(20000);
 
+    let root: string;
     let directory: string;
+    let directories: string[];
     let watcher: ManifestWatcher;
     let refreshes: number;
     let invalidated: string[];
@@ -31,13 +33,16 @@ describe('Manifest watcher', function () {
     }
 
     beforeEach(() => {
-        directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-watch-test-'));
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-watch-test-'));
+        directory = path.join(root, 'resources');
+        fs.mkdirSync(directory);
+        directories = [directory];
         fs.writeFileSync(path.join(directory, 'echo.dsc.resource.json'), '{"type":"Test/Echo"}');
         fs.writeFileSync(path.join(directory, 'notes.txt'), 'not a manifest');
         refreshes = 0;
         invalidated = [];
         const registry = {
-            getWatchDirectories: () => [directory],
+            getWatchDirectories: () => [...directories],
             invalidateDirectory: (changed: string) => invalidated.push(changed),
             refresh: () => {
                 refreshes++;
@@ -50,7 +55,7 @@ describe('Manifest watcher', function () {
 
     afterEach(() => {
         watcher.dispose();
-        fs.rmSync(directory, { recursive: true, force: true });
+        fs.rmSync(root, { recursive: true, force: true });
     });
 
     it('lists the manifests of a directory and nothing else', () => {
@@ -82,5 +87,39 @@ describe('Manifest watcher', function () {
         fs.writeFileSync(path.join(directory, 'vscode-completion-cache.json'), '{}');
         assert.strictEqual(await refreshCount(1, 1200), 0);
         assert.deepStrictEqual(invalidated, []);
+    });
+
+    it('watches a directory anew when another one took its place', async () => {
+        // What an update of dsc can do: the directory goes and a new one comes at the same path.
+        fs.renameSync(directory, path.join(root, 'replaced'));
+        fs.mkdirSync(directory);
+        fs.writeFileSync(path.join(directory, 'echo.dsc.resource.json'), '{"type":"Test/Echo","version":"2.0.0"}');
+        // The registry changed, for example because the user asked for a refresh.
+        watcher.update();
+        // The manifests are not what they were, which went unnoticed.
+        assert.strictEqual(await refreshCount(1), 1);
+
+        await sleep(300);
+        fs.writeFileSync(path.join(directory, 'added.dsc.resource.json'), '{"type":"Test/Added"}');
+        assert.strictEqual(await refreshCount(2), 2, 'expected the new directory to be watched');
+    });
+
+    it('starts watching a directory that was not there at first', async () => {
+        const later = path.join(root, 'later');
+        directories = [directory, later];
+        watcher.update();
+        fs.mkdirSync(later);
+        watcher.update();
+
+        fs.writeFileSync(path.join(later, 'late.dsc.resource.json'), '{"type":"Test/Late"}');
+        assert.strictEqual(await refreshCount(1), 1);
+        assert.deepStrictEqual([...new Set(invalidated)], [later]);
+    });
+
+    it('stops watching a directory the registry no longer names', async () => {
+        directories = [];
+        watcher.update();
+        fs.writeFileSync(path.join(directory, 'added.dsc.resource.json'), '{"type":"Test/Added"}');
+        assert.strictEqual(await refreshCount(1, 1200), 0);
     });
 });
