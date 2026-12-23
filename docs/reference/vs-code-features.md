@@ -42,6 +42,7 @@ Problems are reported while you type and appear in the **Problems** panel. Where
 | An unknown property, or a value that the resource doesn't allow                                   | **Change to '...'** when a known name or value is close                       |
 | A required property that is missing                                                               | **Add the required properties**                                               |
 | A value or an expression that YAML reads differently without quotes                               | **Quote the value**, **Quote the expression**                                 |
+| A `condition` that is text and not an expression, so `dsc` always skips the item                  | **Change to "[true()]"**, for the texts `true` and `false`                    |
 | An unknown function, parameter or variable in an expression                                       | **Change to '...'** when a known name is close                                |
 | An argument of a kind the function doesn't accept                                                 | **Convert with string()**, where that solves it                               |
 | A `reference()` to an instance that is missing from `dependsOn`                                   | **Add '...' to dependsOn**                                                    |

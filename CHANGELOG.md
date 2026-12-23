@@ -10,6 +10,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 - **Version requirements** for DSC using `directives.version` and for resources using `requireVersion` on an instance. If the requirement is not satisfied on this computer, a warning with the installed version will be shown rather than just failing the run (`Resource not found`, for example, for a resource). Version requirements are parsed like `dsc` does, so, for example, `3.4.0-preview.6` will not satisfy `>=3.0.0` and will show a warning. On hover of `requireVersion` or `directives.version`, you can see what version is installed on this computer and if it satisfies the requirement. This is a warning and not an error since a document can be created on one computer and executed on another ([#29](https://github.com/LibreDsc/dsc-vscode-completion/issues/29))
 
+- **Conditions that are text**: a `condition` that is text and not an expression, like `condition: "true"`, is marked with a warning, on a resource instance and on an output. `dsc` only handles the item when the condition works out to `true`, and text never does, so it skips the item on every run without saying why. For the texts `true` and `false` a quick fix writes the expression that was meant, `"[true()]"` or `"[false()]"`. A condition that is a boolean (`condition: true`) gets that fix as well, instead of the quotes that would turn it into text ([#15](https://github.com/LibreDsc/dsc-vscode-completion/issues/15))
+
 ### Fixed
 
 - **Multiple versions of a resource installed**: `dsc` shows all installed versions of a resource. The latest version is now the one being described and completed since that is the one `dsc` uses. Previously, it was the last one in the list.
