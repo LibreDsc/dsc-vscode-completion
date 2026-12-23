@@ -6,6 +6,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ### Added
 
+- **Missing parameter values**: a run command asks for the value of every parameter that the document reads, that has no default and that the parameters file doesn't set, instead of failing with `Parameter '...' not found in context`. A parameter with `allowedValues` and a `bool` get a pick list, a `secureString` or `secureObject` a box that hides what is typed, and every answer is checked against the type and the limits of the parameter before `dsc` starts. What was entered is offered again on the next run of the document; secure values are never kept, and the log shows `***` in their place. **Get state** and **Insert current state** only ask for what the instance needs ([#27](https://github.com/LibreDsc/dsc-vscode-completion/issues/27))
+
 - **Version requirements** for DSC using `directives.version` and for resources using `requireVersion` on an instance. If the requirement is not satisfied on this computer, a warning with the installed version will be shown rather than just failing the run (`Resource not found`, for example, for a resource). Version requirements are parsed like `dsc` does, so, for example, `3.4.0-preview.6` will not satisfy `>=3.0.0` and will show a warning. On hover of `requireVersion` or `directives.version`, you can see what version is installed on this computer and if it satisfies the requirement. This is a warning and not an error since a document can be created on one computer and executed on another ([#29](https://github.com/LibreDsc/dsc-vscode-completion/issues/29))
 
 ### Fixed
