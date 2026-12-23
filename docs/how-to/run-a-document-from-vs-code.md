@@ -58,6 +58,28 @@ Put a parameters file next to the document. When the document declares parameter
 
 The extensions `.yml` and `.json` work too. The log names the file that was used.
 
+### Enter the values that are missing
+
+A run asks for every value it would fail without: a parameter that an expression in the document reads, that has no `defaultValue`, and that the parameters file doesn't set.
+
+1. Run a command, for example **DSC: Get Current State**.
+2. Answer the question for each parameter.
+
+    | Parameter                              | Question                                                          |
+    |----------------------------------------|-------------------------------------------------------------------|
+    | With `allowedValues`, or of type `bool` | A list to pick from                                               |
+    | `secureString` or `secureObject`       | A box that hides what you type                                    |
+    | `int`                                  | A box that takes a whole number within `minValue` and `maxValue`  |
+    | `array`, `object` or `secureObject`    | A box that takes JSON, such as `["a", "b"]` or `{"key": "value"}` |
+    | `string`                               | A box that takes text within `minLength` and `maxLength`          |
+
+3. Press **Esc** on a question to call the run off.
+
+The next run of the same document offers what you entered before, so that **Enter** takes it again. Secure values are not kept and are asked for every time. **Get state** and **Insert current state** on an instance only ask for the parameters that instance needs.
+
+> [!NOTE]
+> The values you enter are passed to `dsc` on its command line, with `--parameters`. The log shows `***` in place of the value of a secure parameter. A program on your computer that can read the command line of another process can read the values while `dsc` runs.
+
 ## Run a document that requires a security context
 
 A document or an instance can require to run as administrator (root on Linux and macOS) with `securityContext: elevated`, or without those rights with `restricted`. `dsc` is started by VS Code and runs the way VS Code does.

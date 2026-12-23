@@ -40,6 +40,20 @@ describe('Stopping dsc processes', function () {
         await assert.rejects(cli.run(['-e', '']), /Cancelled/);
     });
 
+    it('logs the arguments it is told to show, and hands the real ones to the process as they are', async () => {
+        const logged: string[] = [];
+        const cli = new DscCli({ find: () => process.execPath }, { ...quiet, debug: message => logged.push(message) });
+        const parameters = '{"parameters":{"apiKey":"p@ss \\"w0rd\\" & more","path":"C:\\\\temp\\\\"}}';
+        const result = await cli.run(
+            ['-e', 'process.stdout.write(process.argv[2])', '--', '--parameters', parameters],
+            { shownArgs: ['--parameters', '{"parameters":{"apiKey":"***"}}'] },
+        );
+        assert.strictEqual(result.stdout, parameters);
+        assert.deepStrictEqual(JSON.parse(result.stdout), { parameters: { apiKey: 'p@ss "w0rd" & more', path: 'C:\\temp\\' } });
+        assert.deepStrictEqual(logged, ['Running: dsc --parameters {"parameters":{"apiKey":"***"}}']);
+        await cli.dispose();
+    });
+
     it('leaves a process that ended by itself alone', async () => {
         const cli = new DscCli({ find: () => process.execPath }, quiet);
         const result = await cli.run(['-e', 'process.stdout.write("done")']);

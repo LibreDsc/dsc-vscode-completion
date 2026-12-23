@@ -33,12 +33,13 @@ The setting `dsc.codeLens.enabled` turns the code lenses off.
 
 ## What a run passes to dsc
 
-| Situation                                                                           | What happens                                                                                                                                                           |
-|-------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| The document has unsaved changes, or was never saved                                | The text on screen is passed to `dsc` through standard input                                                                                                           |
-| The document declares parameters and a parameters file sits next to it              | The file is passed with `--parameters-file`. The names that are looked for are `<name>.dsc.parameters.yaml` and `<name>.parameters.yaml`, also with `.yml` and `.json` |
-| The document or an instance requires a security context that VS Code doesn't run in | The command asks before it starts `dsc`, which would refuse the run                                                                                                    |
-| Any run                                                                             | The trace level of `dsc.run.traceLevel` is passed. The trace messages appear in the **Microsoft DSC** output channel                                                   |
+| Situation                                                                              | What happens                                                                                                                                                           |
+|----------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| The document has unsaved changes, or was never saved                                   | The text on screen is passed to `dsc` through standard input                                                                                                           |
+| The document declares parameters and a parameters file sits next to it                 | The file is passed with `--parameters-file`. The names that are looked for are `<name>.dsc.parameters.yaml` and `<name>.parameters.yaml`, also with `.yml` and `.json` |
+| A parameter that the document reads has no default and no value in the parameters file | The command asks for the value. See [Enter the values that are missing][02]. The values are passed with `--parameters`, together with those of the parameters file     |
+| The document or an instance requires a security context that VS Code doesn't run in    | The command asks before it starts `dsc`, which would refuse the run                                                                                                    |
+| Any run                                                                                | The trace level of `dsc.run.traceLevel` is passed. The trace messages appear in the **Microsoft DSC** output channel                                                   |
 
 ## Results
 
@@ -57,3 +58,4 @@ Results are kept in memory and are not written to disk.
 
 <!-- Link reference definitions -->
 [01]: ../how-to/run-a-document-from-vs-code.md
+[02]: ../how-to/run-a-document-from-vs-code.md#enter-the-values-that-are-missing

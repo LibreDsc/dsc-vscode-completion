@@ -6,17 +6,19 @@ import * as vscode from 'vscode';
 import { DscServer } from '../client/dscServer';
 import { getSettings, isDscDocument, isJsonDocument } from '../config';
 import { DscCli, RunResult } from '../discovery/dscCli';
-import { findParametersFile } from '../discovery/parametersFile';
+import { findParametersFile, readParameterValues } from '../discovery/parametersFile';
 import { traceMessage } from '../discovery/parsers';
 import { knowledgeOf } from '../knowledge';
 import { buildModel, collectTypeNames, instanceAtPath } from '../language/docModel';
 import { buildPropertiesEdit, buildSingleInstanceConfig, writableState } from '../language/edits';
+import { missingParameters, parameterSpecs, parametersArgument, redactParameters } from '../language/parameterInput';
 import { Operation, ResultView, buildResultView, flattenResults } from '../language/results';
 import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from '../language/securityContext';
 import { ParsedDocument, parse } from '../language/yamlDoc';
 import { Logger } from '../logger';
 import { ServerStatus } from '../protocol';
 import { DscKnowledge, PathSegment, ResourceInfo } from '../types';
+import { askForParameters } from './parameterPrompts';
 
 const OPERATION_TITLES: Record<Operation, string> = {
     get: 'Reading the current state',
@@ -66,6 +68,18 @@ interface Run {
     securityHost: SecurityHost | undefined;
 }
 
+/** The parameter values a run is given. */
+interface RunParameters {
+    /** The arguments for dsc that carry the values. */
+    args: string[];
+    /** The same arguments without the values of secure parameters, for the log. */
+    shownArgs: string[];
+    /** The parameters file next to the document, when it has one. */
+    file?: string;
+    /** The names of the parameters that were asked for. */
+    entered: string[];
+}
+
 /** The document a command was started for: a code lens passes its address as text. */
 function toUri(target: unknown): vscode.Uri | undefined {
     if (target instanceof vscode.Uri) {
@@ -88,6 +102,8 @@ function toUri(target: unknown): vscode.Uri | undefined {
  */
 export class ConfigRunner {
     private readonly cli: DscCli;
+    /** What was entered for the parameters of a document, by its address, to offer again on the next run. */
+    private readonly entered = new Map<string, Map<string, unknown>>();
 
     constructor(
         private readonly log: Logger,
@@ -153,6 +169,58 @@ export class ConfigRunner {
         return findParametersFile(document.uri.fsPath);
     }
 
+    /**
+     * Works out what the run gets for parameters, and asks for every value that is missing: a
+     * parameter that the document reads, that has no default and that the parameters file doesn't
+     * set. dsc would stop at it with `Parameter '...' not found in context`. Undefined when a
+     * question was dismissed. `parsed` is the document that dsc is given.
+     */
+    private async parameters(run: Run, parsed: ParsedDocument): Promise<RunParameters | undefined> {
+        const file = this.parametersFile(run);
+        const fileArgs = file ? ['--parameters-file', file] : [];
+        const fromFile: RunParameters = { args: fileArgs, shownArgs: fileArgs, file, entered: [] };
+
+        let supplied: Record<string, unknown> = {};
+        if (file) {
+            const values = await readParameterValues(file).catch(() => undefined);
+            if (!values) {
+                // dsc reads the file itself and says what is wrong with it.
+                return fromFile;
+            }
+            supplied = values;
+        }
+        const missing = missingParameters(parsed, supplied);
+        if (missing.length === 0) {
+            return fromFile;
+        }
+
+        const key = run.document.uri.toString();
+        const remembered = this.entered.get(key) ?? new Map<string, unknown>();
+        this.entered.set(key, remembered);
+        const names = missing.map(spec => spec.name);
+        this.log.info(`Asking for the parameters without a value: ${names.join(', ')}`);
+        const answers = await askForParameters(missing, remembered);
+        if (!answers) {
+            this.log.info('Cancelled: a parameter was left without a value');
+            return undefined;
+        }
+
+        // Older versions of dsc take the values or a file, not both, so what the file sets goes along.
+        const values = { ...supplied, ...answers };
+        return {
+            args: ['--parameters', parametersArgument(values)],
+            shownArgs: ['--parameters', parametersArgument(redactParameters(parameterSpecs(parsed), values))],
+            file,
+            entered: names,
+        };
+    }
+
+    /** What a result says about where the parameter values came from. */
+    private parametersNote(parameters: RunParameters): string {
+        const file = parameters.file ? ` Parameters: ${path.basename(parameters.file)}.` : '';
+        return parameters.entered.length > 0 ? `${file} Entered: ${parameters.entered.join(', ')}.` : file;
+    }
+
     private globalArgs(): string[] {
         return ['--trace-level', getSettings().traceLevel, '--trace-format', 'plaintext'];
     }
@@ -190,8 +258,9 @@ export class ConfigRunner {
         return choice === 'Run Anyway';
     }
 
-    private async invoke(args: string[], input: string | undefined, cwd: string | undefined, title: string): Promise<Invocation | undefined> {
-        this.log.info(`> dsc ${args.join(' ')}`);
+    /** @param shownArgs What the log gets in place of `args`, when those hold the value of a secure parameter. */
+    private async invoke(args: string[], input: string | undefined, cwd: string | undefined, title: string, shownArgs = args): Promise<Invocation | undefined> {
+        this.log.info(`> dsc ${shownArgs.join(' ')}`);
         let result: RunResult | undefined;
         let cancelled = false;
         try {
@@ -203,7 +272,7 @@ export class ConfigRunner {
                         cancelled = true;
                         controller.abort();
                     });
-                    return this.cli.run(args, { input, cwd, signal: controller.signal, onStderr: line => this.log.info(line) });
+                    return this.cli.run(args, { input, cwd, signal: controller.signal, onStderr: line => this.log.info(line), shownArgs });
                 },
             );
         } catch (error) {
@@ -277,35 +346,43 @@ export class ConfigRunner {
             return;
         }
 
-        const args = [...this.globalArgs(), 'config'];
-        const parametersFile = this.parametersFile(run);
-        if (parametersFile) {
-            args.push('--parameters-file', parametersFile);
-            this.log.info(`Using parameters from ${parametersFile}`);
+        // What is asked about is the text that dsc gets, also when the document changes in the meantime.
+        const text = document.getText();
+        const parameters = await this.parameters(run, parse(text, isJsonDocument(document)));
+        if (!parameters) {
+            return;
         }
-        args.push(operation === 'whatIf' ? 'set' : operation);
+        if (parameters.file) {
+            this.log.info(`Using parameters from ${parameters.file}`);
+        }
+        const rest: string[] = [operation === 'whatIf' ? 'set' : operation];
         if (operation === 'whatIf') {
-            args.push('--what-if');
+            rest.push('--what-if');
         }
 
         // An unsaved document goes through stdin so that what runs is what is on screen.
         let input: string | undefined;
-        if (document.isDirty || document.isUntitled || document.uri.scheme !== 'file') {
-            args.push('--file', '-');
-            input = document.getText();
+        if (document.isDirty || document.isUntitled || document.uri.scheme !== 'file' || document.getText() !== text) {
+            rest.push('--file', '-');
+            input = text;
         } else {
-            args.push('--file', document.uri.fsPath);
+            rest.push('--file', document.uri.fsPath);
         }
-        args.push('--output-format', 'json');
+        rest.push('--output-format', 'json');
 
-        const invocation = await this.invoke(args, input, this.workingDirectory(document), OPERATION_TITLES[operation]);
+        const start = [...this.globalArgs(), 'config'];
+        const invocation = await this.invoke(
+            [...start, ...parameters.args, ...rest],
+            input,
+            this.workingDirectory(document),
+            OPERATION_TITLES[operation],
+            [...start, ...parameters.shownArgs, ...rest],
+        );
         if (!invocation) {
             return;
         }
         const view = buildResultView(operation, invocation.output, name, isJsonDocument(document));
-        if (parametersFile) {
-            view.summary += ` Parameters: ${path.basename(parametersFile)}.`;
-        }
+        view.summary += this.parametersNote(parameters);
         if (operation === 'resolve' && this.hasSecureParameters(run)) {
             // dsc writes the values it was given into the resolved document, secure ones included.
             view.summary += ' The preview shows the values of secure parameters as plain text.';
@@ -391,14 +468,21 @@ export class ConfigRunner {
             return;
         }
 
-        const args = [...this.globalArgs(), 'config'];
-        const parametersFile = this.parametersFile(run);
-        if (parametersFile) {
-            args.push('--parameters-file', parametersFile);
+        // Only what this instance needs is asked for: the parameters it reads, and those the variables read.
+        const parameters = await this.parameters(run, parse(config, true));
+        if (!parameters) {
+            return;
         }
-        args.push('get', '--file', '-', '--output-format', 'json');
+        const start = [...this.globalArgs(), 'config'];
+        const rest = ['get', '--file', '-', '--output-format', 'json'];
         const label = `${instance.name ?? instance.type ?? 'instance'}`;
-        const invocation = await this.invoke(args, config, this.workingDirectory(document), `Reading the state of ${label}`);
+        const invocation = await this.invoke(
+            [...start, ...parameters.args, ...rest],
+            config,
+            this.workingDirectory(document),
+            `Reading the state of ${label}`,
+            [...start, ...parameters.shownArgs, ...rest],
+        );
         if (!invocation) {
             return;
         }

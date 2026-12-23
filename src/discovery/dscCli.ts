@@ -15,6 +15,8 @@ export interface RunOptions {
     signal?: AbortSignal;
     /** Called for every line dsc writes to standard error (its trace messages). */
     onStderr?: (line: string) => void;
+    /** What to write to the log in place of the arguments, when those hold a value that must stay out of it. */
+    shownArgs?: string[];
 }
 
 export interface RunResult {
@@ -55,7 +57,7 @@ export class DscCli {
                 return;
             }
 
-            this.log.debug(`Running: dsc ${args.join(' ')}`);
+            this.log.debug(`Running: dsc ${(options.shownArgs ?? args).join(' ')}`);
             const child = spawn(dscPath, args, { cwd: options.cwd, env: process.env, windowsHide: true });
             this.children.add(child);
             const stdout: Buffer[] = [];
