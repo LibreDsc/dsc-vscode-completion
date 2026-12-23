@@ -94,6 +94,14 @@ export function dscSection(value: unknown): Record<string, unknown> | undefined 
 }
 
 /**
+ * The `dsc` section out of settings a client sent without being asked for that section. They can be
+ * about any server the client talks to, so only what is under `dsc` counts. Undefined when there is none.
+ */
+export function pushedDscSection(value: unknown): Record<string, unknown> | undefined {
+    return isSection(value) && isSection(value.dsc) ? value.dsc : undefined;
+}
+
+/**
  * Lays one settings section over another: what `over` sets wins, what it leaves out (or sets to
  * null, which is how a client says "not set") stays as it is in `base`.
  */

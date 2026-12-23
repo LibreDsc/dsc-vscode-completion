@@ -129,9 +129,23 @@ export class DiagnosticsFeature {
         return this.ctx.documents.get(uri)?.version !== version;
     }
 
+    /**
+     * The document as it is now, when there is still something to check. While a check waited, the
+     * document may have been closed, or changed into something that isn't a configuration document;
+     * what was reported about it before is then taken back.
+     */
+    private documentToCheck(uri: string): TextDocument | undefined {
+        const document = this.ctx.documents.get(uri);
+        if (document && !isDscTextDocument(document)) {
+            this.clear(uri);
+            return undefined;
+        }
+        return document;
+    }
+
     private async run(uri: string): Promise<void> {
         await this.ctx.ready();
-        if (!this.ctx.documents.get(uri)) {
+        if (!this.documentToCheck(uri)) {
             return;
         }
         const settings = this.ctx.settings();
@@ -142,7 +156,7 @@ export class DiagnosticsFeature {
         this.ctx.ensureStarted();
 
         const host = await this.ctx.securityContext.get();
-        const document = this.ctx.documents.get(uri);
+        const document = this.documentToCheck(uri);
         if (!document) {
             return;
         }

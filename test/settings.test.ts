@@ -6,7 +6,7 @@ import { describe, it } from 'mocha';
 import { knowledgeOf } from '../src/knowledge';
 import { buildModel, collectTypeNames } from '../src/language/docModel';
 import { parse } from '../src/language/yamlDoc';
-import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, documentGlobs, dscSection, mergeSections, readSettings, settingsFromObject } from '../src/settings';
+import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, documentGlobs, dscSection, mergeSections, pushedDscSection, readSettings, settingsFromObject } from '../src/settings';
 import { resource } from './helpers';
 
 describe('Settings', () => {
@@ -53,6 +53,14 @@ describe('Settings', () => {
         assert.strictEqual(dscSection(null), undefined);
         assert.strictEqual(dscSection('dsc'), undefined);
         assert.strictEqual(dscSection([section]), undefined);
+    });
+
+    it('takes nothing from pushed settings that are about another server', () => {
+        const section = { validation: { enabled: false } };
+        assert.deepStrictEqual(pushedDscSection({ dsc: section, yaml: { validate: true } }), section);
+        for (const pushed of [{ path: '/x', yaml: { validate: true } }, {}, { dsc: null }, { dsc: 'x' }, null, undefined, []]) {
+            assert.strictEqual(pushedDscSection(pushed), undefined, JSON.stringify(pushed));
+        }
     });
 
     it('lays the settings a client sends later over the ones it started with', () => {

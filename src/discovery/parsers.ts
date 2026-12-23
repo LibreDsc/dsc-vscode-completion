@@ -308,15 +308,22 @@ export function parameterValues(content: unknown): Record<string, unknown> | und
     return wrapped ? Object.fromEntries(entries.map(([name, value]) => [name, (value as Record<string, unknown>).value])) : values;
 }
 
-/** Candidate parameter file names next to a configuration document, most specific first. */
+/**
+ * Candidate parameter file names next to a configuration document, most specific first. A document
+ * that is only known by its `$schema` has no `.dsc` in its name: `machine.yaml` goes with
+ * `machine.parameters.yaml`.
+ */
 export function parameterFileCandidates(fileName: string): string[] {
-    const match = fileName.match(/^(.*?)\.dsc(?:\.config)?\.(ya?ml|json)$/i);
+    const match = fileName.match(/^(.*?)(\.dsc(?:\.config)?)?\.(?:ya?ml|jsonc?)$/i);
     if (!match) {
         return [];
     }
     const base = match[1];
+    const stems = match[2]
+        ? [`${base}.dsc.parameters`, `${base}.parameters`, `${base}.dsc.config.parameters`]
+        : [`${base}.parameters`];
     const names: string[] = [];
-    for (const stem of [`${base}.dsc.parameters`, `${base}.parameters`, `${base}.dsc.config.parameters`]) {
+    for (const stem of stems) {
         for (const extension of ['yaml', 'yml', 'json']) {
             names.push(`${stem}.${extension}`);
         }

@@ -222,7 +222,10 @@ describe('Discovery parsers', () => {
             'web.dsc.parameters.yaml', 'web.dsc.parameters.yml', 'web.dsc.parameters.json', 'web.parameters.yaml',
         ]);
         assert.ok(parameterFileCandidates('web.dsc.yaml').includes('web.parameters.yaml'));
-        assert.deepStrictEqual(parameterFileCandidates('notes.yaml'), []);
+        // A document that is known by its `$schema` has no `.dsc` in its name.
+        assert.deepStrictEqual(parameterFileCandidates('machine.yaml'), ['machine.parameters.yaml', 'machine.parameters.yml', 'machine.parameters.json']);
+        assert.ok(parameterFileCandidates('machine.json').includes('machine.parameters.json'));
+        assert.deepStrictEqual(parameterFileCandidates('notes.txt'), []);
     });
 
     describe('functions', () => {

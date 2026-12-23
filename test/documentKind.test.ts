@@ -3,6 +3,7 @@
 
 import * as assert from 'assert';
 import { describe, it } from 'mocha';
+import { parse } from 'yaml';
 import { documentFormat, isConfigurationDocument, isConfigurationSchema, schemaOf } from '../src/language/documentKind';
 
 const CONFIG_SCHEMA = 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json';
@@ -33,6 +34,60 @@ describe('What kind of document a file is', () => {
         assert.strictEqual(schemaOf('schema: https://example.com\nmy$schema: x\n'), undefined);
         // Only the start of a document is read.
         assert.strictEqual(schemaOf(`${'# padding\n'.repeat(1000)}$schema: ${CONFIG_SCHEMA}\n`), undefined);
+    });
+
+    it('finds it in every way it can be written', () => {
+        const documents = [
+            `\uFEFF$schema: ${CONFIG_SCHEMA}\nresources: []\n`,
+            `%YAML 1.2\n---\n$schema: ${CONFIG_SCHEMA}\n`,
+            `resources:\n- name: a\n  type: b/c\n$schema: ${CONFIG_SCHEMA}\n`,
+            `  resources: []\n  $schema: ${CONFIG_SCHEMA}\n`,
+            `$schema:\n  ${CONFIG_SCHEMA}\nresources: []\n`,
+            `$schema: # why\n  "${CONFIG_SCHEMA}"\n`,
+            `# Comment\r\n\r\n$schema : ${CONFIG_SCHEMA}\r\nresources: []\r\n`,
+            `{ $schema: ${CONFIG_SCHEMA}, resources: [] }`,
+            `{ 'it''s': [{ a: '}' }], '$schema': '${CONFIG_SCHEMA}' }`,
+            `---\n{ "a": "\\"}", "$schema" : "${CONFIG_SCHEMA.replace(/\//g, '\\/')}" }`,
+        ];
+        for (const text of documents) {
+            assert.strictEqual(schemaOf(text), CONFIG_SCHEMA, text);
+            // What a real parser makes of the same text.
+            assert.strictEqual((parse(text) as Record<string, unknown>).$schema, CONFIG_SCHEMA, text);
+        }
+        // JSON with comments, which YAML doesn't know.
+        assert.strictEqual(schemaOf(`// Comment\n/* { "$schema": "x" } */\n{\n  // "$schema": "y",\n  "$schema": "${CONFIG_SCHEMA}"\n}`), CONFIG_SCHEMA);
+    });
+
+    it('leaves a $schema alone that is not a property of the document itself', () => {
+        const documents = [
+            // In a comment.
+            `# $schema: ${CONFIG_SCHEMA}\nservices: {}\n`,
+            `services: {} # $schema: ${CONFIG_SCHEMA}\n`,
+            // In a block of text, such as a script that writes a document.
+            `jobs:\n  build:\n    steps:\n      - run: |\n          cat > web.dsc.yaml <<EOF\n          $schema: ${CONFIG_SCHEMA}\n          resources: []\n          EOF\n`,
+            `script: |\n  $schema: ${CONFIG_SCHEMA}\nname: x\n`,
+            // In a nested object.
+            `template:\n  $schema: ${CONFIG_SCHEMA}\n`,
+            `- $schema: ${CONFIG_SCHEMA}\n`,
+            `{ "name": "x", "template": { "$schema": "${CONFIG_SCHEMA}" } }`,
+            `[{ "$schema": "${CONFIG_SCHEMA}" }]`,
+            // As a value.
+            `{ "key": "$schema", "value": "${CONFIG_SCHEMA}" }`,
+            // In a second document in the same file.
+            `name: x\n---\n$schema: ${CONFIG_SCHEMA}\n`,
+        ];
+        for (const text of documents) {
+            assert.strictEqual(schemaOf(text), undefined, text);
+            assert.ok(!isConfigurationDocument('/f/other.yaml', 'yaml', () => text), text);
+        }
+        // A comment about another schema doesn't hide the real one.
+        assert.strictEqual(schemaOf(`# $schema: https://example.com/old.json\n$schema: ${CONFIG_SCHEMA}\n`), CONFIG_SCHEMA);
+    });
+
+    it('copes with text that stops half way or is no document at all', () => {
+        for (const text of ['', ' ', '\n', '{', '{ "$schema', '{ "$schema"', '{ "$schema":', '{ "$schema": "https://aka', '$schema', '$schema:', '$schema: "https://aka', '}', ']]', '{{ template }}', '/* open', '---', '--- |\n text', ':::', "'"]) {
+            assert.ok(!isConfigurationSchema(schemaOf(text)), JSON.stringify(text));
+        }
     });
 
     it('knows the schemas of a configuration document from other schemas', () => {

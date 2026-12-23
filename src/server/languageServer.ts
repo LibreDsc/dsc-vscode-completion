@@ -33,7 +33,7 @@ import {
     STATUS_NOTIFICATION,
     ServerStatus,
 } from '../protocol';
-import { DEFAULT_SETTINGS, Settings, dscSection, mergeSections, settingsFromObject } from '../settings';
+import { DEFAULT_SETTINGS, Settings, dscSection, mergeSections, pushedDscSection, settingsFromObject } from '../settings';
 import { ResourceInfo } from '../types';
 import { ClientFeatures, clientFeatures } from './clientFeatures';
 import { provideCodeLenses } from './codeLens';
@@ -330,7 +330,7 @@ export class DscLanguageServer {
     private async configurationChanged(pushed: unknown): Promise<void> {
         // A client that can be asked is asked; one that can't sends the settings along.
         let next = await this.pullSettings();
-        next ??= this.settingsWith(pushed);
+        next ??= this.settingsWith(pushedDscSection(pushed));
         if (next) {
             this.applySettings(next);
         }

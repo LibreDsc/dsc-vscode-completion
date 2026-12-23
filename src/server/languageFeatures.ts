@@ -11,6 +11,7 @@ import {
     Hover,
     HoverParams,
     InsertTextFormat,
+    InsertTextMode,
     MarkupContent,
     MarkupKind,
     SignatureHelp,
@@ -24,6 +25,7 @@ import { markdownToPlainText } from '../language/markdown';
 import { snippetToPlainText } from '../language/snippets';
 import { parse, rangeOf } from '../language/yamlDoc';
 import { ExpressionParseResult } from '../types';
+import { ClientFeatures } from './clientFeatures';
 import { ServerContext, isDscTextDocument, isJsonTextDocument, localFilePath, toRange } from './context';
 
 export const COMPLETION_TRIGGER_CHARACTERS = [':', ' ', '[', '(', "'", '"', ',', '.'];
@@ -73,6 +75,38 @@ function instanceTypeAt(text: string, offset: number, isJson: boolean, registry:
     return found;
 }
 
+/**
+ * The text of a suggestion with its lines indented for the client. The lines after the first are
+ * written relative to the line the suggestion is inserted on, so the indentation of that line has
+ * to be added, by the client or here:
+ *
+ * - A client that can be told to add it is told to.
+ * - A client that takes the text as it is gets it with the indentation in it.
+ * - A client that says nothing adds it to snippets, which is how snippets work everywhere, and
+ *   can't be counted on to do so for plain text.
+ */
+export function indentInsertedText(
+    text: string,
+    lineIndent: string,
+    isSnippet: boolean,
+    features: Pick<ClientFeatures, 'insertTextModes' | 'defaultInsertTextMode'>,
+): { text: string; mode?: InsertTextMode } {
+    if (!text.includes('\n')) {
+        return { text };
+    }
+    if (features.insertTextModes.includes(InsertTextMode.adjustIndentation)) {
+        return { text, mode: InsertTextMode.adjustIndentation };
+    }
+    const indented = text.replace(/\n/g, `\n${lineIndent}`);
+    if (features.insertTextModes.includes(InsertTextMode.asIs)) {
+        return { text: indented, mode: InsertTextMode.asIs };
+    }
+    const byClient = features.defaultInsertTextMode === undefined
+        ? isSnippet
+        : features.defaultInsertTextMode === InsertTextMode.adjustIndentation;
+    return { text: byClient ? text : indented };
+}
+
 export async function provideCompletion(ctx: ServerContext, params: CompletionParams, token: CancellationToken): Promise<CompletionItem[] | null> {
     const document = ctx.documents.get(params.textDocument.uri);
     if (!document || !isDscTextDocument(document)) {
@@ -120,23 +154,32 @@ export async function provideCompletion(ctx: ServerContext, params: CompletionPa
     ctx.log.trace(`Providing ${specs.length} completion(s)`);
     const retriggerCommand = ctx.options().retriggerCommand;
     // A client that can't insert snippets would write the tab stops and placeholders out as text.
-    const { snippets, completionMarkdown, completionTags } = ctx.features();
+    const features = ctx.features();
+    const { snippets, completionMarkdown, completionTags } = features;
     return specs.map(spec => {
         const asSnippet = spec.isSnippet === true && snippets;
+        const range = toRange(document, spec.replace);
+        const beforeRange = document.getText({ start: { line: range.start.line, character: 0 }, end: range.start });
+        const inserted = indentInsertedText(
+            spec.isSnippet && !snippets ? snippetToPlainText(spec.insertText) : spec.insertText,
+            /^[ \t]*/.exec(beforeRange)?.[0] ?? '',
+            asSnippet,
+            features,
+        );
         const item: CompletionItem = {
             label: spec.label,
             kind: KINDS[spec.kind],
             detail: spec.detail,
             documentation: optionalMarkup(spec.documentation, completionMarkdown),
             insertTextFormat: asSnippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
-            textEdit: {
-                range: toRange(document, spec.replace),
-                newText: spec.isSnippet && !snippets ? snippetToPlainText(spec.insertText) : spec.insertText,
-            },
+            textEdit: { range, newText: inserted.text },
             filterText: spec.filterText,
             sortText: spec.sortText,
             preselect: spec.preselect,
         };
+        if (inserted.mode !== undefined) {
+            item.insertTextMode = inserted.mode;
+        }
         if (spec.deprecated) {
             if (completionTags) {
                 item.tags = [CompletionItemTag.Deprecated];

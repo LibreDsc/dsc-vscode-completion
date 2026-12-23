@@ -42,14 +42,25 @@ describe('What a client said it can do', () => {
     it('assumes nothing of a client that said nothing', () => {
         for (const capabilities of [undefined, {}, { textDocument: {}, workspace: {} }]) {
             const features = clientFeatures(capabilities);
-            assert.ok(Object.values(features).every(value => value === false), JSON.stringify(features));
+            const { insertTextModes, defaultInsertTextMode, ...flags } = features;
+            assert.ok(Object.values(flags).every(value => value === false), JSON.stringify(features));
+            assert.deepStrictEqual(insertTextModes, []);
+            assert.strictEqual(defaultInsertTextMode, undefined);
         }
     });
 
     it('reads what the server acts on', () => {
         const features = clientFeatures({
             textDocument: {
-                completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'], tagSupport: { valueSet: [1] } } },
+                completion: {
+                    insertTextMode: 2,
+                    completionItem: {
+                        snippetSupport: true,
+                        documentationFormat: ['markdown', 'plaintext'],
+                        tagSupport: { valueSet: [1] },
+                        insertTextModeSupport: { valueSet: [1, 2] },
+                    },
+                },
                 hover: { contentFormat: ['plaintext', 'markdown'] },
                 signatureHelp: { signatureInformation: { documentationFormat: ['markdown'], parameterInformation: { labelOffsetSupport: true } } },
                 codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix'] } } },
@@ -63,7 +74,10 @@ describe('What a client said it can do', () => {
                 codeLens: { refreshSupport: true },
             },
         });
-        assert.ok(Object.values(features).every(value => value === true), JSON.stringify(features));
+        const { insertTextModes, defaultInsertTextMode, ...flags } = features;
+        assert.ok(Object.values(flags).every(value => value === true), JSON.stringify(features));
+        assert.deepStrictEqual(insertTextModes, [1, 2]);
+        assert.strictEqual(defaultInsertTextMode, 2);
     });
 
     it('takes a client that only reads plain text at its word', () => {

@@ -1,7 +1,7 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { ClientCapabilities, CompletionItemTag, MarkupKind } from 'vscode-languageserver';
+import { ClientCapabilities, CompletionItemTag, InsertTextMode, MarkupKind } from 'vscode-languageserver';
 
 /**
  * What the client said it can do when it started the server, as far as the server acts on it.
@@ -11,6 +11,10 @@ import { ClientCapabilities, CompletionItemTag, MarkupKind } from 'vscode-langua
 export interface ClientFeatures {
     /** Suggestions may be snippets, with tab stops and placeholders. */
     snippets: boolean;
+    /** A suggestion may say how its lines are indented when it is inserted; these are the ways the client knows. */
+    insertTextModes: readonly InsertTextMode[];
+    /** What the client does with the indentation of a suggestion that doesn't say. Undefined when the client didn't tell. */
+    defaultInsertTextMode: InsertTextMode | undefined;
     /** The documentation of a suggestion may be Markdown. */
     completionMarkdown: boolean;
     /** A deprecated suggestion is marked with a tag; without this, with the older `deprecated` flag. */
@@ -49,6 +53,8 @@ export function clientFeatures(capabilities: ClientCapabilities | undefined): Cl
     const signature = textDocument?.signatureHelp?.signatureInformation;
     return {
         snippets: completionItem?.snippetSupport === true,
+        insertTextModes: completionItem?.insertTextModeSupport?.valueSet ?? [],
+        defaultInsertTextMode: textDocument?.completion?.insertTextMode ?? undefined,
         completionMarkdown: takesMarkdown(completionItem?.documentationFormat),
         completionTags: completionItem?.tagSupport?.valueSet?.includes(CompletionItemTag.Deprecated) === true,
         hoverMarkdown: takesMarkdown(textDocument?.hover?.contentFormat),

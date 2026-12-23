@@ -24,6 +24,7 @@ import {
     StreamMessageReader,
     StreamMessageWriter,
     TextDocumentEdit,
+    TextEdit,
     createProtocolConnection,
 } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
@@ -69,6 +70,8 @@ class TestClient {
     readonly logs: string[] = [];
     /** What the client answers when the server asks for the `dsc` settings. */
     configuration: unknown = null;
+    /** Milliseconds the client takes to answer that. */
+    configurationDelay = 0;
     configurationRequests = 0;
     status: ServerStatus | undefined;
     initializeResult!: InitializeResult;
@@ -125,8 +128,9 @@ class TestClient {
         });
         // The server may ask to register for notifications or to redraw; a simple client says yes.
         this.connection.onRequest('client/registerCapability', () => null);
-        this.connection.onRequest('workspace/configuration', (params: { items: unknown[] }) => {
+        this.connection.onRequest('workspace/configuration', async (params: { items: unknown[] }) => {
             this.configurationRequests++;
+            await new Promise(resolve => setTimeout(resolve, this.configurationDelay));
             return params.items.map(() => this.configuration);
         });
         this.connection.onRequest('workspace/semanticTokens/refresh', () => null);
@@ -215,6 +219,15 @@ function positionAfter(text: string, marker: string): { line: number; character:
     assert.ok(index >= 0, `'${marker}' is not in the document`);
     const before = text.slice(0, index + marker.length).split('\n');
     return { line: before.length - 1, character: before[before.length - 1].length };
+}
+
+/** A document after a suggestion was accepted, in a client that puts the text in as it is. */
+function acceptLiterally(text: string, item: CompletionItem): string {
+    const { range, newText } = item.textEdit as TextEdit;
+    const lines = text.split('\n');
+    const line = lines[range.start.line];
+    lines[range.start.line] = line.slice(0, range.start.character) + newText + line.slice(range.end.character);
+    return lines.join('\n');
 }
 
 function markdownOf(value: unknown): string {
@@ -392,6 +405,29 @@ describe('Language server over standard input and output', function () {
             assert.strictEqual(documentation.kind, 'plaintext', item.label);
             assert.ok(!/\*\*|`/.test(documentation.value), `${item.label}: ${documentation.value}`);
         }
+    });
+
+    it('indents the lines of a suggestion for a client that puts the text in as it is', async () => {
+        const document = uri('indentation.dsc.yaml');
+        const text = [
+            '$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+            'resources:',
+            '  - name: Greeting',
+            '    type: Microsoft.DSC.Debug/Echo',
+            '    ',
+        ].join('\n');
+        client.open(document, 'yaml', text);
+        const items = await client.request<CompletionItem[] | null>('textDocument/completion', {
+            textDocument: { uri: document },
+            position: { line: 4, character: 4 },
+            context: { triggerKind: 1 },
+        });
+        const dependsOn = items?.find(item => item.label === 'dependsOn');
+        assert.ok(dependsOn, `expected dependsOn in ${JSON.stringify(items?.map(item => item.label))}`);
+        // The entry belongs to the instance; two columns less and it would be a new instance.
+        assert.deepStrictEqual(acceptLiterally(text, dependsOn).split('\n').slice(4), ['    dependsOn:', '      - ']);
+        assert.strictEqual(dependsOn.insertTextMode, undefined);
+        client.close(document);
     });
 
     it('suggests functions inside an expression', async () => {
@@ -728,6 +764,16 @@ describe('Language server for a client that says nothing about itself', function
         assert.strictEqual(client.configurationRequests, 0);
     });
 
+    it('leaves its settings alone when the client sends the ones of another server', async () => {
+        // Without `dsc` in it, this is about somebody else.
+        client.notify('workspace/didChangeConfiguration', { settings: { validation: { enabled: false }, yaml: { validate: true } } });
+        client.replace(document, `${DOCUMENT}\n`);
+        const diagnostics = await client.waitForDiagnostics(document, params => params.version === 2);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        client.replace(document, DOCUMENT);
+        await client.waitForDiagnostics(document, params => params.version === 3);
+    });
+
     it('answers in plain text and offers no quick fix it could not hand over', async () => {
         const hover = await client.request<Hover | null>('textDocument/hover', {
             textDocument: { uri: document },
@@ -792,6 +838,41 @@ describe('Language server for a client that can be asked for its settings', func
         // Still off: the client never answered anything about it.
         const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
         assert.deepStrictEqual(tokens.data, []);
+    });
+});
+
+describe('Language server while its first check waits', function () {
+    this.timeout(60000);
+
+    let home: string;
+    let client: TestClient;
+
+    before(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
+        client = new TestClient(home);
+        // Nothing is checked before the settings are in, and this client takes its time.
+        client.configurationDelay = 1500;
+        await client.initialize({}, { ...MINIMAL, workspace: { configuration: true } });
+    });
+
+    after(async () => {
+        await client.stop();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('reports nothing about a file that stopped being a configuration document', async () => {
+        const changed = URI.file(path.join(home, 'changed.yaml')).toString();
+        const kept = URI.file(path.join(home, 'kept.yaml')).toString();
+        client.open(changed, 'yaml', DOCUMENT);
+        client.open(kept, 'yaml', DOCUMENT);
+        // The wait before a check is over by now, and the check itself waits for the settings.
+        await new Promise(resolve => setTimeout(resolve, 700));
+        client.replace(changed, OTHER_DOCUMENT);
+
+        const diagnostics = await client.waitForDiagnostics(kept, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepStrictEqual(client.reportedDiagnostics(changed) ?? [], []);
     });
 });
 

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import { DSC_FILE_PATTERN, isJsonLanguage } from '../settings';
+import { rootSchema } from './rootSchema';
 
 export type DocumentFormat = 'yaml' | 'json';
 
@@ -10,9 +11,6 @@ export type DocumentFormat = 'yaml' | 'json';
  * when it is there, and the whole document is not read on every question about it.
  */
 export const SCHEMA_SEARCH_LENGTH = 4096;
-
-/** The first `$schema` property in a piece of YAML or JSON, with its value. */
-const SCHEMA_PROPERTY = /(?:^|[\s{,])["']?\$schema["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\s"',}#]+))/;
 
 /**
  * The addresses Microsoft DSC publishes the schema of a configuration document at: the short
@@ -43,10 +41,9 @@ export function documentFormat(filePath: string, languageId: string | undefined)
     return undefined;
 }
 
-/** The `$schema` a document starts with, if it has one. */
+/** The `$schema` property of the document itself, when it is near the start. One in a comment or in a nested object doesn't count. */
 export function schemaOf(text: string): string | undefined {
-    const match = SCHEMA_PROPERTY.exec(text.length > SCHEMA_SEARCH_LENGTH ? text.slice(0, SCHEMA_SEARCH_LENGTH) : text);
-    return match ? match[1] ?? match[2] ?? match[3] : undefined;
+    return rootSchema(text.length > SCHEMA_SEARCH_LENGTH ? text.slice(0, SCHEMA_SEARCH_LENGTH) : text);
 }
 
 /** True for the address of the schema of a DSC configuration document. */
