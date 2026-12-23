@@ -143,10 +143,9 @@ async function open(name, content = '') {
     const document = await vscode.workspace.openTextDocument(file);
     const editor = await vscode.window.showTextDocument(document);
     if (document.getText() !== content) {
-        // VS Code still had the text of an earlier shot.
-        const all = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
-        await editor.edit(edit => edit.replace(all, content));
-        await document.save();
+        // VS Code still had the text of an earlier shot: read the file again.
+        await run('workbench.action.files.revert');
+        await waitFor(`the new text of ${name}`, () => document.getText() === content);
     }
     await run('workbench.action.focusActiveEditorGroup');
     return editor;
@@ -170,21 +169,30 @@ async function clean() {
     await run('workbench.action.closeAuxiliaryBar');
 }
 
-/** Waits until the language server knows the resources of dsc. */
-async function resourcesKnown() {
+/**
+ * Waits until the language server knows the resources of dsc and is done
+ * discovering: the DSC item in the status bar no longer spins.
+ */
+async function resourcesKnown(window) {
     const file = path.join(workspace, 'probe.dsc.yaml');
     fs.writeFileSync(file, '$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json\nresources:\n  - name: probe\n    type: \n');
     const probe = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(probe);
     let count = -1;
     await waitFor('the resources of dsc', async () => {
         const list = await run('vscode.executeCompletionItemProvider', probe.uri, new vscode.Position(3, 10));
         const labels = (list?.items ?? []).map(item => String(item.label.label ?? item.label));
         if (labels.length !== count) {
             count = labels.length;
-            console.log(`  ${count} suggestions after "type:"${count ? `, the first is ${labels[0]}` : ''}`);
+            console.log(`  ${count} suggestions after "type:"`);
         }
         return labels.some(label => label.includes('Microsoft.DSC.Debug/Echo'));
     }, SLOW);
+    await waitFor('the end of discovery', () => window.evaluate(`(() => {
+        const items = [...document.querySelectorAll('.statusbar-item')].filter(item => /DSC/.test(item.innerText));
+        return items.length > 0 && !items.some(item => item.querySelector('.codicon-modifier-spin'));
+    })()`), SLOW);
+    await run('workbench.action.closeAllEditors');
     fs.rmSync(file);
 }
 
@@ -218,8 +226,7 @@ resources:
 const shots = {
     // Tutorial, step 1: the empty document.
     async 'new-document'(window) {
-        const editor = await open('hello.dsc.yaml');
-        await resourcesKnown();
+        await open('hello.dsc.yaml');
         await clean();
         await run('editor.action.triggerSuggest');
         await window.see('.suggest-widget', 'DSC configuration document');
@@ -254,16 +261,6 @@ const shots = {
         await run('editor.action.triggerSuggest');
         await window.see('.suggest-widget', 'keyPath');
         await window.save('properties');
-    },
-
-    // Features: a problem, in the document and in the Problems panel.
-    async 'problem'(window) {
-        await open('web.dsc.yaml', WEB.split('      keyPath')[0] + '      valueName: Theme\n');
-        await clean();
-        await run('workbench.actions.view.problems');
-        await window.see('.markers-panel', 'keyPath', SLOW);
-        await run('workbench.action.focusActiveEditorGroup');
-        await window.save('problem');
     },
 
     // Tutorial, step 2: an expression with its own colors.
@@ -346,12 +343,24 @@ const shots = {
         await window.see('.notification-toast', '', 15_000).then(undefined, () => undefined);
         await window.save('what-if');
     },
+
+    // The last one: its problem stays in the status bar after the document is closed.
+    // Features: a problem, in the document and in the Problems panel.
+    async 'problem'(window) {
+        await open('web.dsc.yaml', WEB.split('      keyPath')[0] + '      valueName: Theme\n');
+        await clean();
+        await run('workbench.actions.view.problems');
+        await window.see('.markers-panel', 'keyPath', SLOW);
+        await run('workbench.action.focusActiveEditorGroup');
+        await window.save('problem');
+    },
 };
 
 exports.run = async function () {
     const window = await Window.connect();
     try {
         await sleep(2000);
+        await resourcesKnown(window);
         for (const [name, shot] of Object.entries(shots)) {
             if (only.length && !only.includes(name)) {
                 continue;

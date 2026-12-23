@@ -31,7 +31,7 @@ The list of resource types opens. These are the resources `dsc` finds on our com
 
     ![The list of resource types after typing echo, with Microsoft.DSC.Debug/Echo at the top][img-resource-types]
 
-    The other entries are resources of the computer the picture was taken on. Our list has the resources of our own computer.
+    The list has every resource type with the letters of `echo` in it. Ours shows the resources of our own computer, so it can be longer.
 
 The extension adds `properties:` with `output` and `showSecrets`, the two properties the resource says it has.
 

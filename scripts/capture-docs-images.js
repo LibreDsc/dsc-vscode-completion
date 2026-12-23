@@ -14,6 +14,21 @@
  *
  * Needs: VS Code Insiders, and dsc in PATH. To use another build of VS Code,
  * set VSCODE_EXECUTABLE to its executable.
+ *
+ * The suggestions in the pictures are the resources dsc finds, and on a
+ * computer that is used for work that is a long and personal list. To take the
+ * pictures with the resources of one folder only, name a folder that has
+ * dsc and its resources:
+ *
+ *   node scripts/capture-docs-images.js --resources C:\path\to\dsc
+ *
+ * dsc is then started from that folder, with DSC_RESOURCE_PATH set to it, a
+ * PATH with nothing but that folder and Windows, and an empty folder for what
+ * dsc and the extension remember between runs.
+ *
+ * Names after the options take only those pictures:
+ *
+ *   node scripts/capture-docs-images.js --resources C:\path\to\dsc hover get
  */
 const fs = require('fs');
 const os = require('os');
@@ -41,6 +56,47 @@ function findVsCode() {
 
 // What the window looks like: the default dark theme, and nothing in it that
 // is not about the document.
+/** Reads `--resources <folder>` and the names of the shots from the command line. */
+function readArguments(argv) {
+    const result = { resources: process.env.DSC_DOCS_RESOURCES, shots: [] };
+    for (let index = 0; index < argv.length; index++) {
+        if (argv[index] === '--resources') {
+            result.resources = argv[++index];
+        } else if (argv[index].startsWith('--resources=')) {
+            result.resources = argv[index].slice('--resources='.length);
+        } else {
+            result.shots.push(argv[index]);
+        }
+    }
+    return result;
+}
+
+/**
+ * Makes dsc see the resources of one folder only. VS Code is started with this
+ * environment and hands it to the language server and to dsc.
+ */
+function isolateDsc(folder, work) {
+    const exe = path.join(folder, process.platform === 'win32' ? 'dsc.exe' : 'dsc');
+    if (!fs.existsSync(exe)) {
+        throw new Error(`There is no dsc in ${folder}. Name the folder that has dsc and its resources.`);
+    }
+    // process.env finds PATH whatever its case, so there is never a second one.
+    process.env.DSC_RESOURCE_PATH = folder;
+    if (process.platform === 'win32') {
+        const windows = process.env.SystemRoot || 'C:\\Windows';
+        process.env.PATH = [folder, path.join(windows, 'System32'), windows, path.join(windows, 'System32', 'WindowsPowerShell', 'v1.0')].join(';');
+        // Where dsc and the extension keep what they found. An empty one, so nothing
+        // of the computer comes back in, and nothing of this run stays behind.
+        process.env.LOCALAPPDATA = path.join(work, 'localappdata');
+        fs.mkdirSync(process.env.LOCALAPPDATA, { recursive: true });
+    } else {
+        process.env.PATH = [folder, '/usr/bin', '/bin'].join(':');
+        process.env.HOME = path.join(work, 'home');
+        fs.mkdirSync(process.env.HOME, { recursive: true });
+    }
+    return exe;
+}
+
 const settings = {
     'workbench.colorTheme': 'Default Dark Modern',
     'workbench.startupEditor': 'none',
@@ -82,6 +138,12 @@ async function main() {
     fs.mkdirSync(path.join(profile, 'User'), { recursive: true });
     fs.mkdirSync(workspace, { recursive: true });
     fs.mkdirSync(outDir, { recursive: true });
+    const options = readArguments(process.argv.slice(2));
+    const vscodeExecutablePath = findVsCode();
+    if (options.resources) {
+        settings['dsc.path'] = isolateDsc(path.resolve(options.resources), work);
+        console.log(`dsc and its resources: ${path.resolve(options.resources)}`);
+    }
     fs.writeFileSync(path.join(profile, 'User', 'settings.json'), JSON.stringify(settings, null, 2));
 
     // dsc is started from here, so what it leaves behind stays out of the repository.
@@ -89,14 +151,14 @@ async function main() {
 
     try {
         await runTests({
-            vscodeExecutablePath: findVsCode(),
+            vscodeExecutablePath,
             extensionDevelopmentPath: repo,
             extensionTestsPath: path.join(__dirname, 'docs-images', 'shots.js'),
             extensionTestsEnv: {
                 DSC_DOCS_CDP_PORT: port,
                 DSC_DOCS_OUT: outDir,
                 DSC_DOCS_WORKSPACE: workspace,
-                DSC_DOCS_ONLY: process.argv.slice(2).join(','),
+                DSC_DOCS_ONLY: options.shots.join(','),
             },
             launchArgs: [
                 workspace,
