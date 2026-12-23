@@ -1,4 +1,5 @@
 .vscode/**
+.github/**
 src/**
 test/**
 out/test/**
@@ -6,6 +7,12 @@ out/schemaUtils.*
 out/meta.json
 *.ts
 tsconfig.json
+tsconfig.test.json
+.c8rc.json
+.eslintrc.json
+coverage/**
+research_notes/**
+reports/**
 .gitignore
 **/*.map
 node_modules/**

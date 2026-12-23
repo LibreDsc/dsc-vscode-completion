@@ -6,6 +6,7 @@
  * of VS Code; the picture is taken over the DevTools protocol, which also lets
  * a shot wait until something is really on the screen.
  */
+/* global WebSocket -- VS Code runs this, and its Node.js has one. */
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
@@ -54,7 +55,11 @@ class Window {
             const waiting = window.pending.get(message.id);
             if (waiting) {
                 window.pending.delete(message.id);
-                message.error ? waiting.reject(new Error(message.error.message)) : waiting.resolve(message.result);
+                if (message.error) {
+                    waiting.reject(new Error(message.error.message));
+                } else {
+                    waiting.resolve(message.result);
+                }
             }
         });
         await new Promise((resolve, reject) => {

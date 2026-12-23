@@ -6,7 +6,8 @@
 
 .DESCRIPTION
     Runs the same steps as CI: install dependencies, lint, type-check, run the
-    unit tests and bundle the extension. With -Package the extension is packed
+    unit tests with coverage and bundle the extension. The coverage report is
+    written to the coverage folder. With -Package the extension is packed
     into a .vsix in the output folder, and the language server into the .tgz of
     its npm package (@libredsc/dsc-language-server). With -Publish the .vsix is
     also published to the VS Code Marketplace; the npm package is published by
@@ -22,7 +23,7 @@
     Removes the build output and reinstalls all dependencies before building.
 
 .PARAMETER SkipTest
-    Skips linting, type-checking and the unit tests.
+    Skips linting, type-checking, the unit tests and the coverage check.
 
 .PARAMETER Package
     Packs the extension into a .vsix file and the language server into a .tgz
@@ -192,7 +193,9 @@ try {
     if (-not $SkipTest) {
         Invoke-Step 'Lint' { npm run lint }
         Invoke-Step 'Type-check' { npm run typecheck }
-        Invoke-Step 'Unit tests' { npm run test:unit }
+        # Fails when the tests cover fewer lines of src than .c8rc.json asks for. That number is just
+        # under what a run on Windows reaches, where the tests that need the stand-in for dsc are skipped.
+        Invoke-Step 'Unit tests with coverage' { npm run test:coverage }
     }
 
     if (-not ($Package -or $Publish)) {
