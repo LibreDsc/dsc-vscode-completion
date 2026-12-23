@@ -1,0 +1,106 @@
+{#-
+  The home page of the site. docs/index.md asks for it with "template: home.html".
+  The text of index.md is not shown here: it is what a reader sees on GitHub.
+  The styles are in docs/stylesheets/night-console.css, section 6.
+-#}
+{% extends "main.html" %}
+
+{% block content %}
+<div class="ld-home">
+
+  <section class="ld-hero">
+    <p class="ld-eyebrow">open source · any editor · any agent</p>
+    <h1 class="ld-hero__title">Your editor already knows <span>DSC</span></h1>
+    <p class="ld-hero__lead">
+      Suggestions, checks and hover for Microsoft DSC configuration documents,
+      taken from the resources on your machine.
+    </p>
+
+    <div class="ld-console" role="img" aria-label="A configuration document in which the language server reports that Microsoft.Windows/Registry requires the property keyPath">
+      <div class="ld-console__bar"><i></i><i></i><i></i><span>web.dsc.yaml</span></div>
+<div class="ld-console__body"><span class="ld-c-key">resources</span>:
+  - <span class="ld-c-key">name</span>: Registry key
+    <span class="ld-c-key">type</span>: <span class="ld-c-str ld-c-squiggle">Microsoft.Windows/Registry</span>
+    <span class="ld-c-key">properties</span>: {}
+
+<span class="ld-c-err">⚠ Microsoft.Windows/Registry requires the property 'keyPath'.</span></div>
+    </div>
+
+    <p class="ld-actions">
+      <a class="ld-button ld-button--primary" href="{{ 'tutorials/write-your-first-document-in-vs-code/' | url }}">Get started</a>
+      <a class="ld-button" href="{{ 'reference/editors/' | url }}">Pick your editor</a>
+    </p>
+  </section>
+
+  <p class="ld-section-label">where do you write?</p>
+  <section class="ld-routes">
+    <div class="ld-route">
+      {% include ".icons/lucide/code.svg" %}
+      <h2>In VS Code</h2>
+      <p>Install the extension and write a document, from the empty file to running it.</p>
+      <ul>
+        <li><a href="{{ 'tutorials/write-your-first-document-in-vs-code/' | url }}">your first document</a></li>
+        <li><a href="{{ 'how-to/run-a-document-from-vs-code/' | url }}">run a document</a></li>
+        <li><a href="{{ 'reference/vs-code-features/' | url }}">features</a></li>
+      </ul>
+    </div>
+    <div class="ld-route">
+      {% include ".icons/lucide/square-terminal.svg" %}
+      <h2>In another editor</h2>
+      <p>Install the language server from npm and add it next to the servers you already use.</p>
+      <ul>
+        <li><a href="{{ 'how-to/install-the-language-server/' | url }}">install the server</a></li>
+        <li><a href="{{ 'how-to/use-with-neovim/' | url }}">neovim</a> · <a href="{{ 'how-to/use-with-helix/' | url }}">helix</a> · <a href="{{ 'how-to/use-with-zed/' | url }}">zed</a></li>
+        <li><a href="{{ 'how-to/use-with-jetbrains/' | url }}">jetbrains</a></li>
+      </ul>
+    </div>
+    <div class="ld-route">
+      {% include ".icons/lucide/bot.svg" %}
+      <h2>With an AI agent</h2>
+      <p>Let an agent check a configuration document with the same server before it runs it.</p>
+      <ul>
+        <li><a href="{{ 'how-to/use-with-claude-code/' | url }}">claude code</a></li>
+        <li><a href="{{ 'how-to/use-with-copilot-cli/' | url }}">github copilot cli</a></li>
+        <li><a href="{{ 'explanation/what-agents-use/' | url }}">what agents use</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <p class="ld-section-label">what you get</p>
+  <section class="ld-features">
+    <div class="ld-feature">
+      <h3>suggestions</h3>
+      <p>Resource types, properties at any depth, allowed values, and functions inside expressions.</p>
+    </div>
+    <div class="ld-feature">
+      <h3>validation</h3>
+      <p>Unknown resources and properties, missing required properties and invalid values, with quick fixes.</p>
+    </div>
+    <div class="ld-feature">
+      <h3>hover</h3>
+      <p>Descriptions of properties, resource types and functions, and the value of an expression.</p>
+    </div>
+    <div class="ld-feature">
+      <h3>yaml and json</h3>
+      <p>The same help in both formats, for the resources that <code>dsc</code> finds, adapters included.</p>
+    </div>
+  </section>
+
+  <p class="ld-section-label">install</p>
+  <section class="ld-install">
+    <div>
+      <p>VS Code: the extension carries its own copy of the server.</p>
+      <div class="ld-console">
+<div class="ld-console__body"><span class="ld-c-dim">$</span> code --install-extension LibreDsc.dsc-vscode-completion-provider</div>
+      </div>
+    </div>
+    <div>
+      <p>Any other editor or agent: the language server, from npm.</p>
+      <div class="ld-console">
+<div class="ld-console__body"><span class="ld-c-dim">$</span> npm install -g @libredsc/dsc-language-server</div>
+      </div>
+    </div>
+  </section>
+
+</div>
+{% endblock %}

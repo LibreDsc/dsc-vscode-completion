@@ -13,17 +13,17 @@ In VS Code you don't need this. The [extension][01] carries its own copy of the 
 
 1. Install the package for your user:
 
-   ```sh
-   npm install -g @libredsc/dsc-language-server
-   ```
+    ```sh
+    npm install -g @libredsc/dsc-language-server
+    ```
 
 2. Check that the command is found:
 
-   ```sh
-   dsc-language-server --version
-   ```
+    ```sh
+    dsc-language-server --version
+    ```
 
-   The command writes the version, for example `2026.8.0`.
+    The command writes the version, for example `2026.8.0`.
 
 If the command isn't found, the folder where npm puts global commands is not in `PATH`. `npm prefix -g` shows the folder: on Linux and macOS the commands are in its `bin` folder, on Windows in the folder itself.
 

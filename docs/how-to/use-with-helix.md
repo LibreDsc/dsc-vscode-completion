@@ -14,29 +14,29 @@ To get suggestions and problems for configuration documents in Helix, define the
 
 1. Open `languages.toml`. Create the file when it doesn't exist.
 
-   | Platform        | File                                   |
-   |-----------------|----------------------------------------|
-   | Linux and macOS | `~/.config/helix/languages.toml`       |
-   | Windows         | `%AppData%\helix\languages.toml`       |
-   | One project     | `.helix/languages.toml` in the project |
+    | Platform        | File                                   |
+    |-----------------|----------------------------------------|
+    | Linux and macOS | `~/.config/helix/languages.toml`       |
+    | Windows         | `%AppData%\helix\languages.toml`       |
+    | One project     | `.helix/languages.toml` in the project |
 
 2. Add the server and attach it to both languages:
 
-   ```toml
-   [language-server.dsc-language-server]
-   command = "dsc-language-server"
-   args = ["--stdio"]
+    ```toml
+    [language-server.dsc-language-server]
+    command = "dsc-language-server"
+    args = ["--stdio"]
 
-   [[language]]
-   name = "yaml"
-   language-servers = ["yaml-language-server", "ansible-language-server", "dsc-language-server"]
+    [[language]]
+    name = "yaml"
+    language-servers = ["yaml-language-server", "ansible-language-server", "dsc-language-server"]
 
-   [[language]]
-   name = "json"
-   language-servers = ["vscode-json-language-server", "dsc-language-server"]
-   ```
+    [[language]]
+    name = "json"
+    language-servers = ["vscode-json-language-server", "dsc-language-server"]
+    ```
 
-   The other names in `language-servers` are the defaults of Helix. Listing them keeps them.
+    The other names in `language-servers` are the defaults of Helix. Listing them keeps them.
 
 3. Restart Helix and open a configuration document, for example `web.dsc.yaml`.
 

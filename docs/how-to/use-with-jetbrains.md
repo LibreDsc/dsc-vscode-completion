@@ -16,20 +16,20 @@ To get suggestions, problems and hover for configuration documents in IntelliJ I
 2. Select **+** to open the **New Language Server** dialog.
 3. On the **Server** tab, enter:
 
-   | Field       | Value                         |
-   |-------------|-------------------------------|
-   | **Name**    | `DSC`                         |
-   | **Command** | `dsc-language-server --stdio` |
+    | Field       | Value                         |
+    |-------------|-------------------------------|
+    | **Name**    | `DSC`                         |
+    | **Command** | `dsc-language-server --stdio` |
 
-   On Windows, use `dsc-language-server.cmd --stdio`. LSP4IJ starts the command directly, without a shell.
+    On Windows, use `dsc-language-server.cmd --stdio`. LSP4IJ starts the command directly, without a shell.
 
 4. On the **Mappings** tab, open **File name patterns** and add:
 
-   | File name pattern | Language ID |
-   |-------------------|-------------|
-   | `*.yaml`          | `yaml`      |
-   | `*.yml`           | `yaml`      |
-   | `*.json`          | `json`      |
+    | File name pattern | Language ID |
+    |-------------------|-------------|
+    | `*.yaml`          | `yaml`      |
+    | `*.yml`           | `yaml`      |
+    | `*.json`          | `json`      |
 
 5. Select **OK**.
 6. Open a configuration document, for example `web.dsc.yaml`. The server starts with the first file that matches.
@@ -43,14 +43,14 @@ Open the LSP console of LSP4IJ, the **Language Servers** tool window. The server
 1. Open the server in **Settings** > **Languages & Frameworks** > **Language Servers**.
 2. On the **Configuration** tab, put the settings in **Initialization Options**:
 
-   ```json
-   {
-     "settings": {
-       "path": "/usr/local/bin/dsc",
-       "discovery": { "adaptedResources": false }
-     }
-   }
-   ```
+    ```json
+    {
+      "settings": {
+        "path": "/usr/local/bin/dsc",
+        "discovery": { "adaptedResources": false }
+      }
+    }
+    ```
 
 3. Restart the server from the LSP console.
 

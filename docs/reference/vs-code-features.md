@@ -28,9 +28,13 @@ Upper and lower case in the name make no difference.
 | `dependsOn:`                  | A `resourceId()` entry for every other instance                                                                                                                     |
 | Inside `[...]`                | Functions, and the parameters, variables and resource instances the document defines. After `reference(resourceId(...)).` the properties of the referenced resource |
 
+![The properties of Microsoft.Windows/Registry suggested under properties][img-properties]
+
 ## Problems and quick fixes
 
 Problems are reported while you type and appear in the **Problems** panel. Where the correction is clear, a quick fix is offered.
+
+![A registry instance without keyPath, marked in the document and listed in the Problems panel][img-problem]
 
 | Problem                                                                                           | Quick fix                                                                     |
 |---------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|
@@ -49,9 +53,13 @@ Problems are reported while you type and appear in the **Problems** panel. Where
 
 Hover shows the description of a property, resource type, function, parameter or variable. In an expression it also shows the value that the function, parameter or variable works out to. See [Expression values][02].
 
+![The hover of concat with its description and the value web-prod][img-hover]
+
 ## Expression highlighting
 
 The parts of an expression get their own colors: functions, parameters, variables, resource types, properties and the brackets. The colors come from the active theme. Highlighting needs `editor.semanticHighlighting.enabled` to be on, or left to the theme.
+
+![An expression in which concat, parameters and the brackets have their own colors][img-expression]
 
 ## Links
 
@@ -68,3 +76,9 @@ The **DSC** item in the status bar shows the version of `dsc`. It spins while re
 <!-- Link reference definitions -->
 [01]: language-server-features.md
 [02]: ../explanation/expression-values.md
+
+<!-- Pictures: taken with scripts/capture-docs-images.js -->
+[img-properties]: ../assets/images/vscode/properties.png
+[img-problem]: ../assets/images/vscode/problem.png
+[img-hover]: ../assets/images/vscode/hover.png
+[img-expression]: ../assets/images/vscode/expression.png

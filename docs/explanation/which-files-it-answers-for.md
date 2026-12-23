@@ -17,10 +17,10 @@ The server looks at a document in two steps.
 1. **The format.** The document must be YAML or JSON. The server goes by the language the client names (`yaml`, `json` or `jsonc`). Editors name languages in their own way, so when the name says nothing, the extension of the file decides.
 2. **The kind.** The document is a configuration document when one of these is true:
 
-   | Check                                                                                      | Example                                                                                              |
-   |--------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-   | The file name is one that DSC tooling uses                                                 | `web.dsc.yaml`, `web.dsc.yml`, `web.dsc.json`, `web.dsc.config.yaml`, `web.dsc.config.json`          |
-   | The document has a `$schema` of its own that is the schema of a DSC configuration document | `$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json` in a file named `machine.yaml` |
+    | Check                                                                                      | Example                                                                                              |
+    |--------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
+    | The file name is one that DSC tooling uses                                                 | `web.dsc.yaml`, `web.dsc.yml`, `web.dsc.json`, `web.dsc.config.yaml`, `web.dsc.config.json`          |
+    | The document has a `$schema` of its own that is the schema of a DSC configuration document | `$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json` in a file named `machine.yaml` |
 
 The name is checked first. Upper and lower case make no difference. Only when the name doesn't settle it does the server read the start of the document, the first 4,096 characters, for a `$schema`.
 

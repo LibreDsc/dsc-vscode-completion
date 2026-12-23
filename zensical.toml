@@ -1,0 +1,149 @@
+# The documentation site, built with Zensical (https://zensical.org).
+#
+#   pip install -r requirements-docs.txt
+#   zensical serve      preview on http://localhost:8000
+#   zensical build      write the site to ./site
+#
+# The pages are the Markdown files in docs/. The house style, "Night console",
+# is docs/stylesheets/night-console.css; the home page is overrides/home.html.
+#
+# When you write a page: indent what belongs to a list item with 4 spaces. With
+# 3, a code block falls out of its numbered step and the numbering starts again.
+
+[project]
+site_name = "LibreDsc"
+site_description = "Suggestions, checks and hover for Microsoft DSC configuration documents, in VS Code and in any editor or agent that speaks the Language Server Protocol."
+site_url = "https://libredsc.github.io/dsc-vscode-completion/"
+copyright = "Released under the MIT License."
+
+repo_url = "https://github.com/LibreDsc/dsc-vscode-completion"
+repo_name = "LibreDsc/dsc-vscode-completion"
+edit_uri = "edit/main/docs/"
+
+docs_dir = "docs"
+site_dir = "site"
+
+extra_css = ["stylesheets/night-console.css"]
+
+# The site is arranged by who is reading, not by the folder a page is in.
+nav = [
+  { "Home" = "index.md" },
+  { "Start" = [
+    { "Your first document in VS Code" = "tutorials/write-your-first-document-in-vs-code.md" },
+    { "Your first document outside VS Code" = "tutorials/check-your-first-document.md" },
+    { "Install the language server" = "how-to/install-the-language-server.md" },
+    { "Change the settings" = "how-to/change-the-settings.md" },
+    { "Troubleshoot" = "how-to/troubleshoot.md" },
+  ] },
+  { "Editors" = [
+    { "VS Code" = [
+      { "Run a document" = "how-to/run-a-document-from-vs-code.md" },
+      { "Features" = "reference/vs-code-features.md" },
+      { "Commands" = "reference/vs-code-commands.md" },
+    ] },
+    { "Other editors" = [
+      { "Neovim" = "how-to/use-with-neovim.md" },
+      { "Helix" = "how-to/use-with-helix.md" },
+      { "Zed" = "how-to/use-with-zed.md" },
+      { "JetBrains" = "how-to/use-with-jetbrains.md" },
+    ] },
+    { "What was tried" = "reference/editors.md" },
+  ] },
+  { "Agents" = [
+    { "Claude Code" = "how-to/use-with-claude-code.md" },
+    { "GitHub Copilot CLI" = "how-to/use-with-copilot-cli.md" },
+    { "What AI agents use" = "explanation/what-agents-use.md" },
+  ] },
+  { "Reference" = [
+    { "Settings" = "reference/settings.md" },
+    { "Language server features" = "reference/language-server-features.md" },
+    { "Command line" = "reference/command-line.md" },
+    { "Initialization options" = "reference/initialization-options.md" },
+    { "Notifications and commands" = "reference/notifications-and-commands.md" },
+  ] },
+  { "Concepts" = [
+    { "How the language server works" = "explanation/how-the-language-server-works.md" },
+    { "Which files it answers for" = "explanation/which-files-it-answers-for.md" },
+    { "Next to other language servers" = "explanation/next-to-other-language-servers.md" },
+    { "Expression values" = "explanation/expression-values.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+custom_dir = "overrides"
+logo = "assets/images/logo.png"
+favicon = "assets/images/favicon.png"
+features = [
+  "content.action.edit",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[project.theme.font]
+text = "Space Grotesk"
+code = "JetBrains Mono"
+
+# Night console is dark first: the first palette is the one a new visitor gets.
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to the light console"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to the night console"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/LibreDsc/dsc-vscode-completion"
+
+[[project.extra.social]]
+icon = "simple/npm"
+link = "https://www.npmjs.com/package/@libredsc/dsc-language-server"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+# Turns the GitHub alerts in the pages ("> [!NOTE]") into admonitions, so a page
+# reads well on GitHub and on the site. From the markdown-callouts package.
+github-callouts = {}
+# Keeps the number a list starts with: a step 5 after a paragraph stays step 5.
+sane_lists = {}
+# A picture opens large when it is selected.
+"zensical.extensions.glightbox" = {}
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true

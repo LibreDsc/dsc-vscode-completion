@@ -15,38 +15,38 @@ A plugin is a folder. Claude Code reads the language servers of a plugin from a 
 
 1. Create a folder for the plugin with this layout:
 
-   ```text
-   dsc-lsp/
-   ├── .claude-plugin/
-   │   └── plugin.json
-   └── .lsp.json
-   ```
+    ```text
+    dsc-lsp/
+    ├── .claude-plugin/
+    │   └── plugin.json
+    └── .lsp.json
+    ```
 
 2. Put this in `.claude-plugin/plugin.json`:
 
-   ```json
-   {
-     "name": "dsc-lsp",
-     "version": "0.1.0",
-     "description": "Language server for Microsoft DSC configuration documents"
-   }
-   ```
+    ```json
+    {
+      "name": "dsc-lsp",
+      "version": "0.1.0",
+      "description": "Language server for Microsoft DSC configuration documents"
+    }
+    ```
 
 3. Put this in `.lsp.json`:
 
-   ```json
-   {
-     "dsc": {
-       "command": "dsc-language-server",
-       "args": ["--stdio"],
-       "extensionToLanguage": {
-         ".yaml": "yaml",
-         ".yml": "yaml",
-         ".json": "json"
-       }
-     }
-   }
-   ```
+    ```json
+    {
+      "dsc": {
+        "command": "dsc-language-server",
+        "args": ["--stdio"],
+        "extensionToLanguage": {
+          ".yaml": "yaml",
+          ".yml": "yaml",
+          ".json": "json"
+        }
+      }
+    }
+    ```
 
 > [!IMPORTANT]
 > Use `.yaml`, `.yml` and `.json` as the keys of `extensionToLanguage`. Claude Code matches a file on its last extension only, so a key such as `.dsc.yaml` matches nothing. The server receives every YAML and JSON file and answers for configuration documents only.
@@ -55,9 +55,9 @@ A plugin is a folder. Claude Code reads the language servers of a plugin from a 
 
 1. Start Claude Code in your project and name the folder of the plugin:
 
-   ```sh
-   claude --plugin-dir /path/to/dsc-lsp
-   ```
+    ```sh
+    claude --plugin-dir /path/to/dsc-lsp
+    ```
 
 2. Ask Claude to change a configuration document, for example `web.dsc.yaml`.
 

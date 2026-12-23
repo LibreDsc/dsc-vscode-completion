@@ -14,54 +14,54 @@ To give GitHub Copilot CLI the language server for configuration documents, add 
 
 1. Choose where the configuration goes:
 
-   | For                                | File                                  |
-   |------------------------------------|---------------------------------------|
-   | You, in every repository           | `~/.copilot/lsp-config.json`          |
-   | Everyone who works in a repository | `.github/lsp.json` in that repository |
+    | For                                | File                                  |
+    |------------------------------------|---------------------------------------|
+    | You, in every repository           | `~/.copilot/lsp-config.json`          |
+    | Everyone who works in a repository | `.github/lsp.json` in that repository |
 
 2. Add the server to the file:
 
-   ```json
-   {
-     "lspServers": {
-       "dsc": {
-         "command": "dsc-language-server",
-         "args": ["--stdio"],
-         "fileExtensions": {
-           ".yaml": "yaml",
-           ".yml": "yaml",
-           ".json": "json"
-         }
-       }
-     }
-   }
-   ```
+    ```json
+    {
+      "lspServers": {
+        "dsc": {
+          "command": "dsc-language-server",
+          "args": ["--stdio"],
+          "fileExtensions": {
+            ".yaml": "yaml",
+            ".yml": "yaml",
+            ".json": "json"
+          }
+        }
+      }
+    }
+    ```
 
 3. In Copilot CLI, load the configuration again:
 
-   ```text
-   /lsp reload
-   ```
+    ```text
+    /lsp reload
+    ```
 
 ## Check that it works
 
 1. List the servers:
 
-   ```text
-   /lsp list
-   ```
+    ```text
+    /lsp list
+    ```
 
 2. Test that the server starts:
 
-   ```text
-   /lsp test dsc
-   ```
+    ```text
+    /lsp test dsc
+    ```
 
 3. When the test fails, read the log:
 
-   ```text
-   /lsp logs
-   ```
+    ```text
+    /lsp logs
+    ```
 
 ## Change the settings
 

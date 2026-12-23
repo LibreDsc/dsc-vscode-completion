@@ -9,10 +9,10 @@ To find out why suggestions, problems or a run command don't behave as expected,
 1. Run **DSC: Show Log** from the Command Palette. The **Microsoft DSC** output channel opens.
 2. Read the messages around the time of the problem. The log shows:
 
-   - The progress of resource discovery and the connection to the server built into `dsc`.
-   - What was read from and written to the cache.
-   - The command line and the trace messages of every document you ran.
-   - Errors of the extension and of the language server.
+    - The progress of resource discovery and the connection to the server built into `dsc`.
+    - What was read from and written to the cache.
+    - The command line and the trace messages of every document you ran.
+    - Errors of the extension and of the language server.
 
 To see more detail, set the log level of the channel with the gear button of the **Output** panel.
 

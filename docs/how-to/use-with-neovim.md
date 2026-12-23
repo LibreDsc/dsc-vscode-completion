@@ -14,14 +14,14 @@ To get suggestions, problems and hover for configuration documents in Neovim, ad
 
 1. Add this to `init.lua`:
 
-   ```lua
-   vim.lsp.config('dsc', {
-     cmd = { 'dsc-language-server', '--stdio' },
-     filetypes = { 'yaml', 'json', 'jsonc' },
-     root_markers = { '.git' },
-   })
-   vim.lsp.enable('dsc')
-   ```
+    ```lua
+    vim.lsp.config('dsc', {
+      cmd = { 'dsc-language-server', '--stdio' },
+      filetypes = { 'yaml', 'json', 'jsonc' },
+      root_markers = { '.git' },
+    })
+    vim.lsp.enable('dsc')
+    ```
 
 2. Restart Neovim and open a configuration document, for example `web.dsc.yaml`.
 
@@ -31,9 +31,9 @@ The server attaches to every YAML and JSON buffer and answers for configuration 
 
 1. With a configuration document open, run:
 
-   ```vim
-   :checkhealth vim.lsp
-   ```
+    ```vim
+    :checkhealth vim.lsp
+    ```
 
 2. Look for `dsc` under the active clients, with the buffer attached.
 

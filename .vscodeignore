@@ -17,3 +17,9 @@ demo/**
 ROADMAP.md
 docs/**
 server/**
+site/**
+overrides/**
+zensical.toml
+requirements-docs.txt
+.cache/**
+.claude/**

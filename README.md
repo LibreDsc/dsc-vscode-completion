@@ -43,7 +43,7 @@ In VS Code you install nothing extra: the extension carries its own copy of the 
 
 ## Documentation
 
-The [documentation](docs/index.md) is organized by what you need:
+The documentation is a website: [libredsc.github.io/dsc-vscode-completion](https://libredsc.github.io/dsc-vscode-completion/). The same pages are in [`docs`](docs/index.md), organized by what you need:
 
 | When you want to        | Read                                                                                                                                                                                     |
 |-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -75,9 +75,9 @@ The code is in two parts that are bundled separately:
 
 `src/protocol.ts` lists what the two agree on beyond the protocol itself: the `dsc/status` notification, the `dsc/runContext` request, the server commands and the options a client can pass at start-up.
 
-The same server bundle is published to npm as `@libredsc/dsc-language-server` from the `server` folder, which holds the package manifest and the command. `./build.ps1 -Package` builds both the `.vsix` and the npm package, and the two always have the same version. See [Publish a release](docs/how-to/publish-a-release.md).
+The same server bundle is published to npm as `@libredsc/dsc-language-server` from the `server` folder, which holds the package manifest and the command. `./build.ps1 -Package` builds both the `.vsix` and the npm package, and the two always have the same version.
 
-The documentation in `docs` follows [Diátaxis](https://diataxis.fr/): tutorials, how-to guides, reference and explanation, each in its own folder.
+The documentation in `docs` is published as a website with [Zensical](https://zensical.org/). To preview it, run `pip install -r requirements-docs.txt` and then `zensical serve`. `zensical.toml` has the navigation, `docs/stylesheets/night-console.css` the house style and `overrides/home.html` the home page. A push to `main` that changes the documentation publishes the site with the `Documentation` workflow. The pictures of VS Code in the pages are taken by a script: `npm run compile` and then `npm run docs:images` starts VS Code Insiders with an empty profile and writes them to `docs/assets/images/vscode`.
 
 To debug, press F5 for the extension, then run **Attach to Language Server** to step through the server. `src/data/builtinFunctions.json` is generated from a clone of [PowerShell/DSC](https://github.com/PowerShell/DSC) with `node scripts/generate-builtin-functions.js <path-to-clone>`.
 

@@ -12,6 +12,8 @@ To get, test, preview, apply or export a configuration document without leaving 
 1. Select **Get** at the top of the document, or run **DSC: Get Current State** from the Command Palette.
 2. Read the result in the document that opens next to the editor. It lists every resource instance with its current state.
 
+![The result of Get next to the document, and the notification about the run][img-get]
+
 To read one instance only, select **Get state** above that instance.
 
 ## Compare the desired state with the actual state
@@ -24,6 +26,8 @@ To read one instance only, select **Get state** above that instance.
 1. Run **DSC: Preview Changes (What-If)** to see what applying the document would change. Nothing is changed.
 2. Run **DSC: Apply Configuration** when the preview is what you expect.
 3. Confirm with **Apply**. From the same dialog, **Preview Changes** runs the preview instead.
+
+![The preview of the changes for a registry value that doesn't exist yet][img-what-if]
 
 > [!WARNING]
 > **DSC: Apply Configuration** changes the state of the computer. There is no undo.
@@ -72,3 +76,7 @@ For every command and what it passes to `dsc`, see [Commands in VS Code][01].
 
 <!-- Link reference definitions -->
 [01]: ../reference/vs-code-commands.md
+
+<!-- Pictures: taken with scripts/capture-docs-images.js -->
+[img-get]: ../assets/images/vscode/get.png
+[img-what-if]: ../assets/images/vscode/what-if.png
