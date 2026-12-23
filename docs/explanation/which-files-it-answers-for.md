@@ -17,12 +17,21 @@ The server looks at a document in two steps.
 1. **The format.** The document must be YAML or JSON. The server goes by the language the client names (`yaml`, `json` or `jsonc`). Editors name languages in their own way, so when the name says nothing, the extension of the file decides.
 2. **The kind.** The document is a configuration document when one of these is true:
 
-   | Check                                                                                   | Example                                                                                              |
-   |-----------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-   | The file name is one that DSC tooling uses                                              | `web.dsc.yaml`, `web.dsc.yml`, `web.dsc.json`, `web.dsc.config.yaml`, `web.dsc.config.json`          |
-   | The document starts with a `$schema` that is the schema of a DSC configuration document | `$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json` in a file named `machine.yaml` |
+   | Check                                                                                      | Example                                                                                              |
+   |--------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
+   | The file name is one that DSC tooling uses                                                 | `web.dsc.yaml`, `web.dsc.yml`, `web.dsc.json`, `web.dsc.config.yaml`, `web.dsc.config.json`          |
+   | The document has a `$schema` of its own that is the schema of a DSC configuration document | `$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json` in a file named `machine.yaml` |
 
 The name is checked first. Upper and lower case make no difference. Only when the name doesn't settle it does the server read the start of the document, the first 4,096 characters, for a `$schema`.
+
+The `$schema` has to be a property of the document itself. A file can mention the address of the schema without being a configuration document, so these don't count:
+
+| Where the `$schema` is               | Example                                                                 |
+|--------------------------------------|-------------------------------------------------------------------------|
+| In a comment                         | `# $schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json` |
+| In a block of text                   | A pipeline with a script that writes a configuration document           |
+| In a nested object                   | A JSON file with a configuration document under the property `template` |
+| In a later document of the same file | A YAML file with several documents, separated by `---`                  |
 
 Every address that Microsoft DSC publishes the schema at is recognized: the short `aka.ms/dsc/schemas/...` addresses and the files in the DSC repository, for every version, plain or bundled. Other DSC schemas, such as the one of a resource manifest, don't make a file a configuration document.
 

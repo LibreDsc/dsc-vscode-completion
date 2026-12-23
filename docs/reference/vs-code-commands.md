@@ -42,12 +42,16 @@ The setting `dsc.codeLens.enabled` turns the code lenses off.
 
 ## Results
 
-| Command              | Where the result appears                                                                                                                                    |
-|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Get, **Get state**   | A read-only document next to the editor                                                                                                                     |
-| Test, what-if, apply | A side-by-side comparison of the desired and the actual state                                                                                               |
-| Export               | A new, unsaved YAML document                                                                                                                                |
-| Resolve              | A read-only document. It contains the values the document was resolved with, including those of `secureString` and `secureObject` parameters, as plain text |
+| Command            | Where the result appears                                                                                                                                    |
+|--------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Get, **Get state** | A read-only document next to the editor                                                                                                                     |
+| Test               | A side-by-side comparison: the desired state on the left, the actual state on the right                                                                     |
+| What-if            | A side-by-side comparison: the current state on the left, the state after the change on the right                                                           |
+| Apply              | A side-by-side comparison: the state before the change on the left, the state after it on the right                                                         |
+| Export             | A new, unsaved YAML document                                                                                                                                |
+| Resolve            | A read-only document. It contains the values the document was resolved with, including those of `secureString` and `secureObject` parameters, as plain text |
+
+What-if and apply show one read-only document instead of a comparison when `dsc` doesn't return a state from before and after the change.
 
 Results are kept in memory and are not written to disk.
 

@@ -3,6 +3,7 @@ src/**
 test/**
 out/test/**
 out/schemaUtils.*
+out/meta.json
 *.ts
 tsconfig.json
 .gitignore

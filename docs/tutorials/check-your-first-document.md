@@ -7,7 +7,7 @@ We use Claude Code because it shows what the server reports as plain text. The s
 We need:
 
 - [Node.js][01] 22 or later.
-- [Microsoft DSC][02] installed, with `dsc` in `PATH`.
+- [Microsoft DSC][02] installed, with `dsc` in `PATH`. `dsc --version` in a terminal shows 3.4.0-preview.5 or later. With an older version everything works except step 6, which shows the value of an expression.
 - Claude Code installed. This tutorial was run with Claude Code 2.1.341 on Windows 11.
 
 ## Step 1: install the language server

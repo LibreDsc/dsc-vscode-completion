@@ -25,7 +25,8 @@
   },
   "files": [
     "bin",
-    "lib"
+    "lib",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "engines": {
     "node": ">=22"

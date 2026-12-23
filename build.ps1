@@ -129,6 +129,10 @@ if ($Publish -and -not $env:VSCE_PAT) {
 
 Push-Location $PSScriptRoot
 try {
+    # A relative path counts from the repository root. The tools that get the path each have their own
+    # idea of what it is relative to, and npx even reads 'folder/name.tgz' as a GitHub repository.
+    $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+
     $manifest = Get-Content 'package.json' -Raw | ConvertFrom-Json
 
     if ($ReleaseNotes) {

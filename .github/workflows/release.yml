@@ -6,12 +6,17 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      version: ${{ steps.package_version.outputs.version }}
+      server_package: ${{ steps.package_version.outputs.server_package }}
 
     steps:
       - uses: actions/checkout@v4
@@ -41,11 +46,17 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Build, test and package
         shell: pwsh
         run: ./build.ps1 -Package
+
+      - name: Keep the language server package for the npm job
+        uses: actions/upload-artifact@v4
+        with:
+          name: language-server
+          path: bin/*.tgz
+          if-no-files-found: error
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
@@ -60,23 +71,48 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Publish to VS Code Marketplace
+        run: npx --yes @vscode/vsce@4 publish --oidc --packagePath bin/*.vsix
+
+  # A job of its own, after the extension is out: a problem with npm doesn't hold the extension back,
+  # and "Re-run failed jobs" tries only this again.
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Get the language server package
+        uses: actions/download-artifact@v4
+        with:
+          name: language-server
+          path: bin
+
       # Trusted publishing: npm takes the identity of this workflow instead of a token. It needs
       # npm 11.5.1 or later, which is newer than the npm that comes with Node.js 22.
       - name: Publish the language server to npm
         shell: pwsh
         env:
-          PACKAGE: ${{ steps.package_version.outputs.server_package }}
-          VERSION: ${{ steps.package_version.outputs.version }}
+          PACKAGE: ${{ needs.release.outputs.server_package }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          npm install -g npm@latest
-          # Running the workflow again after a later step failed must not fail here.
+          npm install -g npm@11
+          if ($LASTEXITCODE -ne 0) {
+            throw 'npm could not be updated to a version that has trusted publishing.'
+          }
+          # Running the job again after the version was published must not fail here.
           $published = npm view "$env:PACKAGE@$env:VERSION" version 2>$null
           if ($published -eq $env:VERSION) {
-            Write-Host "$env:PACKAGE $env:VERSION is already on npm."
+            Write-Host "::warning::$env:PACKAGE $env:VERSION is already on npm; nothing was published."
             exit 0
           }
           $tgz = Get-Item bin/*.tgz
           npm publish $tgz.FullName --access public
-
-      - name: Publish to VS Code Marketplace
-        run: npx --yes @vscode/vsce@4 publish --oidc --packagePath bin/*.vsix

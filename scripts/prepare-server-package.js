@@ -1,8 +1,8 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-// Puts what the npm package of the language server needs into server/: the bundled server and the
-// license. Run it after the bundle was built (`npm run package:server` does both). It refuses to
+// Puts what the npm package of the language server needs into server/: the bundled server, the
+// license and the licenses of the packages in the bundle. Run it after the bundle was built (`npm run package:server` does both). It refuses to
 // go on when the package and the extension don't have the same version, because the two are
 // released together.
 
@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { FILE_NAME, notices, readMeta } = require('./third-party-notices');
 
 const root = path.join(__dirname, '..');
 const server = path.join(root, 'server');
@@ -29,6 +30,7 @@ if (!fs.existsSync(bundle)) {
 fs.mkdirSync(path.join(server, 'lib'), { recursive: true });
 fs.copyFileSync(bundle, path.join(server, 'lib', 'server.js'));
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(server, 'LICENSE'));
+fs.writeFileSync(path.join(server, FILE_NAME), notices(readMeta(), ['out/server.js']));
 
 const size = Math.round(fs.statSync(bundle).size / 1024);
 console.log(`Prepared @libredsc/dsc-language-server ${serverVersion} in server/ (server.js, ${size} kB)`);

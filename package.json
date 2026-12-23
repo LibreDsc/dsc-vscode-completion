@@ -338,8 +338,8 @@
 	},
 	"main": "./out/extension.js",
 	"scripts": {
-		"vscode:prepublish": "npm run esbuild-base -- --minify",
-		"esbuild-base": "esbuild ./src/extension.ts ./src/server/server.ts --bundle --outdir=out --entry-names=[name] --external:vscode --format=cjs --platform=node",
+		"vscode:prepublish": "npm run esbuild-base -- --minify && node scripts/third-party-notices.js",
+		"esbuild-base": "esbuild ./src/extension.ts ./src/server/server.ts --bundle --outdir=out --metafile=out/meta.json --entry-names=[name] --external:vscode --format=cjs --platform=node",
 		"compile": "npm run esbuild-base -- --sourcemap",
 		"package:server": "npm run esbuild-base -- --minify && node scripts/prepare-server-package.js",
 		"lint": "eslint \"src/**/*.ts\"",

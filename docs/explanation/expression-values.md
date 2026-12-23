@@ -24,7 +24,14 @@ Hovering `concat` shows `web-prod`. Hovering `environment` shows `prod`.
 
 The value is worked out by `dsc config resolve`, the command that turns a document into what `dsc` would run: parameters bound, expressions evaluated, copy loops expanded. The command invokes no resource and changes nothing on the computer. It needs `dsc` 3.4.0-preview.5 or later.
 
-When a parameters file sits next to the document, it is used, the same file the run commands pass along. The hover names the file when a value comes from it.
+When a parameters file sits next to the document, it is used. The hover names the file when a value comes from it. These are the names the server looks for, each also with `.yml` and `.json`:
+
+| Document                                                          | Parameters file                                    |
+|-------------------------------------------------------------------|----------------------------------------------------|
+| `web.dsc.yaml`                                                    | `web.dsc.parameters.yaml` or `web.parameters.yaml` |
+| `machine.yaml`, a configuration document because of its `$schema` | `machine.parameters.yaml`                          |
+
+In VS Code, this is the same file the run commands pass along.
 
 ## Values that can't be known yet
 

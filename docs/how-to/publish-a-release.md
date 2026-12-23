@@ -40,6 +40,8 @@ The script runs the checks and writes two files to `bin`:
 
 It also installs the `.tgz` the way a user would and checks that `dsc-language-server --version` answers with the version.
 
+Both packages contain the file `THIRD-PARTY-NOTICES.txt` with the licenses of the packages in the bundles. The build writes it, and stops when a package has no license file.
+
 ## Release
 
 1. Merge the pull request.
@@ -55,8 +57,10 @@ The workflow `.github/workflows/release.yml` starts on the tag. It:
 1. Stops when the tag, `package.json` and `server/package.json` don't name the same version.
 2. Builds, tests and packages.
 3. Creates the GitHub release with the notes from the changelog, the `.vsix` and the `.tgz`.
-4. Publishes the language server to npm. A version that is already on npm is skipped, so the workflow can be run again.
-5. Publishes the extension to the VS Code Marketplace.
+4. Publishes the extension to the VS Code Marketplace.
+5. Publishes the language server to npm, in a job of its own.
+
+When only the npm job fails, the extension is already out. Fix the cause and select **Re-run failed jobs** on the run. A version that is already on npm is skipped with a warning.
 
 ## Verify
 
@@ -70,10 +74,12 @@ The workflow `.github/workflows/release.yml` starts on the tag. It:
 
 ## Set up npm publishing
 
-The workflow publishes to npm with [trusted publishing][02]: npm accepts the identity of the workflow, and the repository holds no npm token. This is set up once.
+The workflow publishes to npm with [trusted publishing][02]: npm accepts the identity of the workflow, and the repository holds no npm token. This is set up once, right before a release.
+
+The setup takes two versions. The first is published by hand, because a trusted publisher can only be added to a package that exists. The second is published by the workflow, and has to follow within two days: a new trusted publisher that hasn't published anything by then expires.
 
 1. Create the organization `libredsc` on npm when it doesn't exist. The package name `@libredsc/dsc-language-server` belongs to it.
-2. Publish the first version by hand. A trusted publisher can only be added to a package that exists:
+2. Publish the version that is on `main` now by hand. Do this before you prepare the next version:
 
    ```powershell
    ./build.ps1 -Package
@@ -90,12 +96,16 @@ The workflow publishes to npm with [trusted publishing][02]: npm accepts the ide
    | Workflow filename    | `release.yml`                         |
    | Allowed actions      | Include publishing with `npm publish` |
 
-4. Run a release within two days. A new trusted publisher expires when it isn't used in that time.
+4. Within two days, [prepare the next version](#prepare-the-version) and [release](#release) it. Its version has to be higher than the one from step 2.
+5. Check in the log of the npm job that the version was published. The warning that it is already on npm means the trusted publisher hasn't been used, and will still expire.
+
+> [!IMPORTANT]
+> Don't publish the version by hand that you are about to release. The workflow then finds it on npm and skips it, and the trusted publisher expires unused.
 
 > [!NOTE]
 > npm doesn't check the trusted publisher when you save it. A mistake shows up as the error `ENEEDAUTH` when the workflow publishes.
 
-Trusted publishing needs npm 11.5.1 or later. The workflow installs the latest npm before it publishes, because Node.js 22 comes with an older one.
+Trusted publishing needs npm 11.5.1 or later. The workflow installs npm 11 before it publishes, because Node.js 22 comes with an older one.
 
 <!-- Link reference definitions -->
 [01]: https://marketplace.visualstudio.com/items?itemName=LibreDsc.dsc-vscode-completion-provider
