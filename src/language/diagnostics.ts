@@ -106,6 +106,7 @@ export function validate(
 
     validateValue(ctx, root, config, config, [], { kind: 'document' });
     checkInstances(ctx);
+    checkConditions(ctx);
     checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
     checkUnused(ctx);
@@ -413,7 +414,9 @@ function checkScalar(ctx: Context, node: Scalar, schema: JsonSchema, root: JsonS
         const actual = jsonTypeOf(value);
         const fixes: FixSpec[] = [];
         if (types.has('string') && typeof value !== 'string') {
-            fixes.push({ title: 'Quote the value', edits: [{ ...range, newText: JSON.stringify(String(node.source ?? value)) }] });
+            // In quotes a condition of `true` is text, and dsc skips an item with text for a condition.
+            const expression = typeof value === 'boolean' && isConditionPath(ctx, path) ? conditionFix(ctx, range, value) : undefined;
+            fixes.push(expression ?? { title: 'Quote the value', edits: [{ ...range, newText: JSON.stringify(String(node.source ?? value)) }] });
         }
         ctx.out.push({
             ...range,
@@ -510,6 +513,66 @@ function addPropertiesBlockFix(ctx: Context, instance: InstanceInfo, names: stri
     const insertAt = lines.lineEnd(lines.positionAt(Math.max(lastRange.start, lastRange.end - 1)).line);
     const text = `${ctx.eol}${indent}properties:` + names.map(name => `${ctx.eol}${indent}  ${name}: `).join('');
     return [{ title: 'Add the required properties', edits: [{ start: insertAt, end: insertAt, newText: text }] }];
+}
+
+// ----------------------------------------------------------------------------
+// Conditions
+// ----------------------------------------------------------------------------
+
+/** Whether `path` leads to the `condition` of a resource instance or of an output. */
+function isConditionPath(ctx: Context, path: PathSegment[]): boolean {
+    if (path[path.length - 1] !== 'condition') {
+        return false;
+    }
+    const owner = path.slice(0, -1);
+    return ctx.instances.has(pathKey(owner)) || (owner.length === 2 && owner[0] === 'outputs');
+}
+
+/** The expression that a condition which reads `true` or `false` was meant to be. */
+function conditionExpression(value: unknown): string | undefined {
+    const text = String(value).trim().toLowerCase();
+    return text === 'true' || text === 'false' ? `[${text}()]` : undefined;
+}
+
+function conditionFix(ctx: Context, range: OffsetRange, value: unknown): FixSpec | undefined {
+    const expression = conditionExpression(value);
+    return expression
+        ? { title: `Change to ${JSON.stringify(expression)}`, edits: [{ ...range, newText: scalarReplacement(ctx, expression) }] }
+        : undefined;
+}
+
+/**
+ * dsc handles an instance, and returns an output, only when its condition works out to the boolean
+ * `true`. Text that is not an expression stays text, so the item is skipped on every run, and dsc
+ * says so nowhere but in its trace at the info level.
+ */
+function checkConditions(ctx: Context): void {
+    const check = (owner: unknown, consequence: string): void => {
+        const node = findPair(owner, 'condition')?.value;
+        const range = isScalar(node) ? rangeOf(node) : undefined;
+        // Anything but text is a matter of type, which the schema check reports.
+        if (!isScalar(node) || !range || typeof node.value !== 'string' || isExpression(node.value)) {
+            return;
+        }
+        const fix = conditionFix(ctx, range, node.value);
+        ctx.out.push({
+            ...range,
+            message: `This condition is text, not an expression, so dsc ${consequence}. Write it as an expression in square brackets.`,
+            severity: 'warning',
+            code: 'conditionNotExpression',
+            fixes: fix ? [fix] : undefined,
+        });
+    };
+
+    for (const instance of ctx.model.instances) {
+        check(instance.map, 'always skips this instance');
+    }
+    const outputs = findPair(ctx.parsed.doc.contents, 'outputs')?.value;
+    for (const pair of isMap(outputs) ? outputs.items : []) {
+        if (isPair(pair)) {
+            check(pair.value, 'never returns this output');
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------

@@ -30,6 +30,7 @@ The server sends problems with `textDocument/publishDiagnostics` after a documen
 | Resources          | A resource type that `dsc` doesn't have, a deprecated resource, two instances with the same name                                                                                  |
 | Properties         | A property the resource doesn't define, a required property that is missing, a value of the wrong type or outside the allowed values                                              |
 | Expressions        | A function that doesn't exist, the wrong number or kind of arguments, a parameter or variable that isn't defined, a `reference()` to an instance that is missing from `dependsOn` |
+| Conditions         | A `condition` of an instance or an output that is text and not an expression, which makes `dsc` skip the item on every run                                                        |
 | Included files     | A file that doesn't exist, a path above the folder of the document                                                                                                                |
 | Security context   | A document or instance that requires to run elevated, or not elevated, while the server runs the other way                                                                        |
 | Required versions  | A `directives.version` that the installed `dsc` doesn't meet, a `requireVersion` that no installed version of the resource meets                                                  |

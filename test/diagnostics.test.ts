@@ -777,6 +777,96 @@ resources:
         });
     });
 
+    describe('conditions', () => {
+        const echo = (condition: string): string =>
+            `${SCHEMA_LINE}\nresources:\n  - name: Show\n    type: Microsoft.DSC.Debug/Echo\n    condition: ${condition}\n    properties:\n      output: hello\n`;
+        const answer = (condition: string): string =>
+            `${SCHEMA_LINE}\nresources: []\noutputs:\n  answer:\n    type: string\n    condition: ${condition}\n    value: hello\n`;
+
+        it('marks a condition that is text and not an expression', () => {
+            const text = echo('"true"');
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'conditionNotExpression');
+            assert.strictEqual(diagnostic.severity, 'warning');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), '"true"');
+            assert.strictEqual(
+                diagnostic.message,
+                'This condition is text, not an expression, so dsc always skips this instance. Write it as an expression in square brackets.',
+            );
+        });
+
+        it('turns the texts true and false into the expression that was meant', () => {
+            for (const [written, expression] of [['"true"', '"[true()]"'], ["'false'", '"[false()]"'], ['"True"', '"[true()]"'], ['" FALSE "', '"[false()]"']]) {
+                const text = echo(written);
+                const diagnostic = only(check(text));
+                assert.strictEqual(diagnostic.fixes?.[0].title, `Change to ${expression}`);
+                const repaired = fixed(text, diagnostic);
+                assert.ok(repaired.includes(`    condition: ${expression}\n`), repaired);
+                assert.deepStrictEqual(check(repaired), []);
+            }
+        });
+
+        it('marks other text without a fix, also when it is empty or has escaped brackets', () => {
+            for (const written of ['enabled', '"yes"', '""', '"[[true()]"', "\"equals(parameters('os'), 'linux')\""]) {
+                const diagnostic = only(check(echo(written)));
+                assert.strictEqual(diagnostic.code, 'conditionNotExpression', written);
+                assert.strictEqual(diagnostic.fixes, undefined, written);
+            }
+        });
+
+        it('leaves expressions and a condition that is still being typed alone', () => {
+            assert.deepStrictEqual(check(echo('"[true()]"')), []);
+            assert.deepStrictEqual(check(echo('"[equals(1, 1)]"')), []);
+            assert.deepStrictEqual(check(echo('')), []);
+        });
+
+        it('marks the condition of an output', () => {
+            const text = answer('"false"');
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'conditionNotExpression');
+            assert.strictEqual(text.slice(diagnostic.start, diagnostic.end), '"false"');
+            assert.match(diagnostic.message, /so dsc never returns this output\./);
+            const repaired = fixed(text, diagnostic);
+            assert.ok(repaired.includes('    condition: "[false()]"\n'), repaired);
+            assert.deepStrictEqual(check(repaired), []);
+            assert.deepStrictEqual(check(answer('"[true()]"')), []);
+        });
+
+        it('marks the condition of an instance inside a group', () => {
+            const text = `${HEAD}  - name: g\n    type: Microsoft.DSC/Group\n    properties:\n      resources:\n        - name: Show\n          type: Microsoft.DSC.Debug/Echo\n          condition: "true"\n          properties:\n            output: hello\n`;
+            const diagnostic = only(check(text));
+            assert.strictEqual(diagnostic.code, 'conditionNotExpression');
+            assert.ok(fixed(text, diagnostic).includes('          condition: "[true()]"\n'));
+        });
+
+        it('offers the expression for a condition that is a boolean, and not the quotes that would make it text', () => {
+            for (const text of [echo('true'), answer('false')]) {
+                const diagnostic = only(check(text));
+                assert.strictEqual(diagnostic.code, 'type');
+                assert.strictEqual(diagnostic.fixes?.length, 1);
+                const repaired = fixed(text, diagnostic);
+                assert.match(repaired, /\n {4}condition: "\[(true|false)\(\)\]"\n/);
+                assert.deepStrictEqual(check(repaired), []);
+            }
+            // Another value that should be a string still gets its quotes.
+            const number = only(check(echo('1')));
+            assert.strictEqual(number.fixes?.[0].title, 'Quote the value');
+        });
+
+        it('does the same in a JSON document', () => {
+            const text = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                resources: [{ name: 'Show', type: 'Microsoft.DSC.Debug/Echo', condition: 'true', properties: { output: 'hello' } }],
+                outputs: { answer: { type: 'string', condition: 'never', value: 'hello' } },
+            }, null, 2);
+            const found = check(text, { isJson: true });
+            assert.deepStrictEqual(codes(found), ['conditionNotExpression', 'conditionNotExpression']);
+            assert.deepStrictEqual(found.map(diagnostic => text.slice(diagnostic.start, diagnostic.end)), ['"true"', '"never"']);
+            assert.ok(fixed(text, found[0]).includes('"condition": "[true()]"'));
+            assert.strictEqual(found[1].fixes, undefined);
+        });
+    });
+
     describe('JSON documents', () => {
         it('validates JSON the same way', () => {
             const text = JSON.stringify({
