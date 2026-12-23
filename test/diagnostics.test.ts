@@ -524,6 +524,108 @@ outputs:
             const tail = `${SCHEMA_LINE}\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[variables('a')]"\nvariables:\n  a: 1\n  b: 2`;
             assert.strictEqual(fixed(tail, only(check(tail))), tail.slice(0, -'\n  b: 2'.length));
         });
+
+        it('takes the comma behind the only entry of a flow mapping along', () => {
+            for (const entry of ['only: 1,', 'only: 1 ,', 'only: { a: 1 },']) {
+                const text = `${SCHEMA_LINE}\nvariables: { ${entry} }\nresources: []\n`;
+                const repaired = fixed(text, only(check(text)));
+                assert.strictEqual(repaired, `${SCHEMA_LINE}\nvariables: {  }\nresources: []\n`);
+                assert.deepStrictEqual(parse(repaired).doc.errors, []);
+            }
+            // With more entries the comma that is left still has an entry in front of it.
+            const more = `${SCHEMA_LINE}\nvariables: { a: 1, b: 2, }\nresources: []\n`;
+            assert.deepStrictEqual(check(more).map(diagnostic => fixed(more, diagnostic)), [
+                `${SCHEMA_LINE}\nvariables: { b: 2, }\nresources: []\n`,
+                `${SCHEMA_LINE}\nvariables: { a: 1, }\nresources: []\n`,
+            ]);
+        });
+
+        it('counts what an expression behind a YAML alias reads', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  message: &message "[parameters('environment')]"
+  nested: &nested
+    text: "[variables('label')]"
+    list:
+      - "[variables('item')]"
+parameters:
+  environment:
+    type: string
+    defaultValue: dev
+  spare:
+    type: string
+    defaultValue: x
+variables:
+  label: a
+  item: b
+  spare: c
+resources:
+  - name: Show
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: *message
+  - name: More
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: *nested
+`;
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'spare' is never used.", "Variable 'spare' is never used."]);
+            // Without the aliases nothing reads them: expressions in `metadata` are not worked out.
+            assert.deepStrictEqual(unused(check(text.replace('*message', 'hi').replace('*nested', 'hi'))).length, 5);
+        });
+
+        it('counts an alias in a user-defined function as the function reading its own parameter', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  who: &who "[parameters('who')]"
+parameters:
+  who:
+    type: string
+    defaultValue: you
+functions:
+  - namespace: My
+    members:
+      greet:
+        parameters:
+          - name: who
+            type: string
+        output:
+          type: string
+          value: *who
+resources: []
+`;
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'who' is never used."]);
+        });
+
+        it('copes with an alias inside the value of its own anchor', () => {
+            const text = `${SCHEMA_LINE}\nvariables:\n  a: 1\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties: &loop\n      output: "[variables('a')]"\n      again: *loop\n  - name: two\n    type: Microsoft.DSC.Debug/Echo\n    properties: *loop\n`;
+            assert.deepStrictEqual(unused(check(text)), []);
+        });
+
+        it('offers no removal when an alias elsewhere needs an anchor of the entry', () => {
+            const doc = (variables: string): string =>
+                `${SCHEMA_LINE}\nvariables:\n${variables}resources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[variables('used')]"\n`;
+            // Removing `unused` would leave `*shared` without its anchor.
+            const shared = only(check(doc('  unused: &shared 1\n  used: *shared\n')));
+            assert.strictEqual(shared.message, "Variable 'unused' is never used.");
+            assert.strictEqual(shared.fixes, undefined);
+            // The same when the anchor is deeper in the entry, or on its key.
+            assert.strictEqual(only(check(doc('  unused:\n    deep: &shared 1\n  used: *shared\n'))).fixes, undefined);
+            assert.strictEqual(only(check(doc('  &shared unused: 1\n  used: *shared\n'))).fixes, undefined);
+            // And in a flow mapping, and when the section would go along with its only entry.
+            const flow = doc('').replace('variables:\n', 'variables: { unused: &shared 1, used: *shared }\n');
+            assert.strictEqual(only(check(flow)).fixes, undefined);
+            const section = `${SCHEMA_LINE}\nvariables:\n  unused: &shared 1\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: *shared\n`;
+            assert.strictEqual(only(check(section)).fixes, undefined);
+
+            // An anchor that only the entry itself uses, or that is defined again before it is used, goes with it.
+            const own = doc('  unused:\n    a: &shared 1\n    b: *shared\n  used: 2\n');
+            assert.strictEqual(fixed(own, only(check(own))), doc('  used: 2\n'));
+            const again = doc('  unused: &shared 1\n  other: &shared 2\n  used: *shared\n');
+            const [first, second] = check(again);
+            assert.strictEqual(fixed(again, first), doc('  other: &shared 2\n  used: *shared\n'));
+            assert.strictEqual(second.fixes, undefined);
+        });
     });
 
     describe('security context', () => {

@@ -13,7 +13,8 @@ import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './inc
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from './securityContext';
 import {
-    Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
+    AliasLink, Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, aliasLinks, findPair, isAlias, isMap, isPair, isScalar, isSeq, keyOf, rangeOf,
+    valueOffsetMapper, walk,
 } from './yamlDoc';
 import type { Scalar } from 'yaml';
 
@@ -61,6 +62,8 @@ interface Context {
     dependencies: Map<InstanceInfo, ResourceRef[]>;
     /** What the expressions looked at so far read. */
     usage: Record<'parameters' | 'variables', Usage>;
+    /** The aliases of the document, looked up the first time a fix needs them. */
+    aliases?: AliasLink[];
     out: DiagnosticSpec[];
 }
 
@@ -720,6 +723,18 @@ function dependsOnFix(ctx: Context, instance: InstanceInfo, target: InstanceInfo
     return fix(lineEndOf(Math.max(valueRange.start, valueRange.end - 1)), `${ctx.eol}${indent}dependsOn:${ctx.eol}${indent}  - ${entry}`);
 }
 
+/** A value as an expression: what `dsc` made of it when that is known, what is worked out here otherwise. */
+function expressionOf(ctx: Context, value: unknown): ParsedExpression | undefined {
+    if (typeof value !== 'string' || !isExpression(value)) {
+        return undefined;
+    }
+    const serverResult = ctx.parsedExpressions?.get(value);
+    if (serverResult && !serverResult.isExpression) {
+        return undefined;
+    }
+    return serverResult && serverResult.ast !== undefined ? fromServerAst(serverResult) : parseExpression(value);
+}
+
 function checkExpressions(ctx: Context): void {
     const functions = allFunctions(ctx.model, ctx.knowledge);
     const byName = new Map(functions.map(fn => [fn.name, fn]));
@@ -727,6 +742,12 @@ function checkExpressions(ctx: Context): void {
 
     walk(ctx.parsed, (node, path) => {
         if (!EXPRESSION_SECTIONS.has(String(path[0]))) {
+            return;
+        }
+        if (isAlias(node)) {
+            if (path[0] !== 'functions') {
+                noteAliasUsage(ctx, node);
+            }
             return;
         }
         if (isSeq(node)) {
@@ -753,13 +774,10 @@ function checkExpressions(ctx: Context): void {
             ctx.out.push({ ...toRange(start, end), message, severity, code, fixes: mapper ? fixes : undefined });
         };
 
-        const serverResult = ctx.parsedExpressions?.get(value);
-        if (serverResult && !serverResult.isExpression) {
+        const expression = expressionOf(ctx, value);
+        if (!expression) {
             return;
         }
-        const expression = serverResult && serverResult.ast !== undefined
-            ? fromServerAst(serverResult)
-            : parseExpression(value);
         for (const error of expression.errors) {
             report(error.start, error.end, `Invalid expression: ${error.message}`, 'expression');
         }
@@ -899,6 +917,34 @@ function noteUsage(ctx: Context, expression: ParsedExpression): void {
 }
 
 /**
+ * Records what the value behind an alias reads. The anchor can be in a part of the document where
+ * expressions are not looked at, such as `metadata` or a user-defined function, and the value
+ * still is an expression where the alias puts it.
+ */
+function noteAliasUsage(ctx: Context, node: unknown, seen = new Set<unknown>()): void {
+    const value = isAlias(node) ? node.resolve(ctx.parsed.doc) : node;
+    // An alias can be inside the value of its own anchor.
+    if (!value || seen.has(value)) {
+        return;
+    }
+    seen.add(value);
+    if (isScalar(value)) {
+        const expression = expressionOf(ctx, value.value);
+        if (expression) {
+            noteUsage(ctx, expression);
+        }
+    } else if (isSeq(value)) {
+        const unquoted = unquotedExpression(ctx, value);
+        if (unquoted) {
+            noteUsage(ctx, parseExpression(unquoted.source));
+        }
+        value.items.forEach(item => noteAliasUsage(ctx, item, seen));
+    } else if (isMap(value)) {
+        value.items.forEach(item => noteAliasUsage(ctx, isPair(item) ? item.value : undefined, seen));
+    }
+}
+
+/**
  * Marks the parameters and variables of the document that no expression reads. They are usually
  * a leftover, or the other end of a typo. This runs after the expressions have been looked at.
  */
@@ -936,7 +982,17 @@ function pairRange(pair: Pair<unknown, unknown>): OffsetRange | undefined {
     return key ? { start: key.start, end: Math.max(key.end, rangeOf(pair.value as Node | null)?.end ?? key.end) } : undefined;
 }
 
-/** The fix that takes an entry out of a top-level section such as `parameters`. */
+/** Whether the text from `start` to `end` has an anchor (`&name`) that an alias outside of it stands for. */
+function anchorNeeded(ctx: Context, start: number, end: number): boolean {
+    const inside = (node: Node | undefined): boolean => !!node?.range && node.range[0] >= start && node.range[0] < end;
+    ctx.aliases ??= aliasLinks(ctx.parsed);
+    return ctx.aliases.some(({ alias, target }) => inside(target) && !inside(alias));
+}
+
+/**
+ * The fix that takes an entry out of a top-level section such as `parameters`. There is none when
+ * the entry has an anchor that the rest of the document needs.
+ */
 function removeEntryFix(ctx: Context, section: Pair<unknown, unknown>, map: YAMLMap, entry: Pair<unknown, unknown>, title: string): FixSpec[] | undefined {
     const entries = map.items.filter(isPair);
     const index = entries.indexOf(entry);
@@ -944,7 +1000,8 @@ function removeEntryFix(ctx: Context, section: Pair<unknown, unknown>, map: YAML
     if (index < 0 || !own) {
         return undefined;
     }
-    const remove = (start: number, end: number): FixSpec[] => [{ title, edits: [{ start, end, newText: '' }] }];
+    const remove = (start: number, end: number): FixSpec[] | undefined =>
+        anchorNeeded(ctx, start, end) ? undefined : [{ title, edits: [{ start, end, newText: '' }] }];
 
     if (ctx.parsed.isJson || map.flow) {
         // One comma goes along: the one behind the entry, or the one before it when it is the last.
@@ -953,7 +1010,12 @@ function removeEntryFix(ctx: Context, section: Pair<unknown, unknown>, map: YAML
         if (next) {
             return remove(own.start, next.start);
         }
-        return previous ? remove(previous.end, own.end) : remove(own.start, own.end);
+        if (previous) {
+            return remove(previous.end, own.end);
+        }
+        // The only entry: a comma behind it would be left with nothing in front of it.
+        const rest = ctx.parsed.text.slice(own.end, rangeOf(map)?.end ?? own.end);
+        return remove(own.start, own.end + (/^\s*,/.exec(rest)?.[0].length ?? 0));
     }
 
     // Block style: whole lines go. The only entry takes the section with it, which would be left empty.
