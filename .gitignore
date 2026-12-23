@@ -142,3 +142,6 @@ DSC/
 
 # Demo purposes
 demo/*
+# The npm package of the language server: what the build copies into it
+server/lib/
+server/LICENSE

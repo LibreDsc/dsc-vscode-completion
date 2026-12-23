@@ -341,6 +341,7 @@
 		"vscode:prepublish": "npm run esbuild-base -- --minify",
 		"esbuild-base": "esbuild ./src/extension.ts ./src/server/server.ts --bundle --outdir=out --entry-names=[name] --external:vscode --format=cjs --platform=node",
 		"compile": "npm run esbuild-base -- --sourcemap",
+		"package:server": "npm run esbuild-base -- --minify && node scripts/prepare-server-package.js",
 		"lint": "eslint \"src/**/*.ts\"",
 		"typecheck": "tsc --noEmit -p .",
 		"watch": "npm run esbuild-base -- --sourcemap --watch",

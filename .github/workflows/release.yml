@@ -24,6 +24,12 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag '$env:GITHUB_REF_NAME' does not match version '$version' in package.json. Run './build.ps1 -Version <version>' and commit the result before tagging."
           }
+          # The language server is published to npm with the version of the extension.
+          $server = Get-Content server/package.json -Raw | ConvertFrom-Json
+          if ($server.version -ne $version) {
+            throw "server/package.json has version '$($server.version)' and package.json has '$version'. Run './build.ps1 -Version <version>' to set both."
+          }
+          "server_package=$($server.name)" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Release notes from changelog
@@ -35,6 +41,7 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+          registry-url: "https://registry.npmjs.org"
 
       - name: Build, test and package
         shell: pwsh
@@ -46,10 +53,30 @@ jobs:
           name: Release ${{ steps.package_version.outputs.version }}
           draft: false
           prerelease: false
-          files: bin/*.vsix
+          files: |
+            bin/*.vsix
+            bin/*.tgz
           body_path: ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Trusted publishing: npm takes the identity of this workflow instead of a token. It needs
+      # npm 11.5.1 or later, which is newer than the npm that comes with Node.js 22.
+      - name: Publish the language server to npm
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.package_version.outputs.server_package }}
+          VERSION: ${{ steps.package_version.outputs.version }}
+        run: |
+          npm install -g npm@latest
+          # Running the workflow again after a later step failed must not fail here.
+          $published = npm view "$env:PACKAGE@$env:VERSION" version 2>$null
+          if ($published -eq $env:VERSION) {
+            Write-Host "$env:PACKAGE $env:VERSION is already on npm."
+            exit 0
+          }
+          $tgz = Get-Item bin/*.tgz
+          npm publish $tgz.FullName --access public
 
       - name: Publish to VS Code Marketplace
         run: npx --yes @vscode/vsce@4 publish --oidc --packagePath bin/*.vsix

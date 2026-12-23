@@ -735,7 +735,9 @@ describe('Language server for a client that says nothing about itself', function
         home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
         client = new TestClient(home);
         // All it does is pass settings when it starts the server, the way a configuration file of an agent does.
-        await client.initialize({ settings: { dsc: { validation: { enabled: false }, semanticHighlighting: { enabled: false } } } }, {});
+        // They are under the name of their section, which is how a client writes them that sends the same
+        // object again later as its settings.
+        await client.initialize({ dsc: { validation: { enabled: false }, semanticHighlighting: { enabled: false } } }, {});
         document = URI.file(path.join(home, 'quiet.dsc.yaml')).toString();
         client.open(document, 'yaml', DOCUMENT);
     });

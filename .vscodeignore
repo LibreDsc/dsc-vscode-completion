@@ -14,3 +14,5 @@ bin/**
 build.ps1
 demo/**
 ROADMAP.md
+docs/**
+server/**

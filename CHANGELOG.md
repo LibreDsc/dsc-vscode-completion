@@ -6,6 +6,8 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ### Added
 
+- **Language server on npm**: the language server is published as `@libredsc/dsc-language-server`. After `npm install -g @libredsc/dsc-language-server`, the command `dsc-language-server --stdio` starts it for any editor or AI agent that speaks the Language Server Protocol. It is released together with the extension and has the same version; the extension keeps its own copy, so nothing changes in VS Code
+- **Documentation**: a `docs` folder with tutorials, how-to guides, reference and explanation for the extension and the language server, including guides for Neovim, Helix, Zed, JetBrains editors, Claude Code and GitHub Copilot CLI. The README is now an overview that links to it
 - **Unused parameters and variables**: a parameter or variable that no expression reads is shown faded, with a note that it is never used and a quick fix that removes it. Calls inside a user-defined function don't count, because `parameters()` there reads the function's own parameters. Nothing is reported when the name that is read is itself worked out by an expression ([#9](https://github.com/LibreDsc/dsc-vscode-completion/issues/9))
 
 ### Added
@@ -15,7 +17,7 @@ All notable changes to the DSC Configuration Completion extension will be docume
 ### Changed
 
 - **Language server**: suggestions, checks, quick fixes, hover, signature help, document links, expression highlighting and code lenses now come from a language server that the extension starts as a separate process, instead of running inside VS Code. Nothing should look different. The run commands, the result views, the command menu and the status bar stay in the extension. This is the groundwork for using the same help in other editors ([#40](https://github.com/LibreDsc/dsc-vscode-completion/issues/40))
-- **Language server without VS Code**: the language server can be started as a command (`node out/server.js --stdio`) by any editor or agent that speaks the Language Server Protocol, and no longer leans on what only VS Code does. It decides for itself which files are configuration documents (by their name, or by a `$schema` that is the schema of a DSC configuration document) and says nothing about other YAML and JSON files. It takes its settings when it is started as well as when it asks for them, sends snippets and Markdown only to clients that support them, and highlights expressions with the standard token types. Nothing changes in VS Code. See [Using the language server outside VS Code](README.md#using-the-language-server-outside-vs-code) ([#41](https://github.com/LibreDsc/dsc-vscode-completion/issues/41))
+- **Language server without VS Code**: the language server can be started as a command (`node out/server.js --stdio`) by any editor or agent that speaks the Language Server Protocol, and no longer leans on what only VS Code does. It decides for itself which files are configuration documents (by their name, or by a `$schema` that is the schema of a DSC configuration document) and says nothing about other YAML and JSON files. It takes its settings when it is started as well as when it asks for them, sends snippets and Markdown only to clients that support them, and highlights expressions with the standard token types. Nothing changes in VS Code. See the [documentation](docs/index.md) ([#41](https://github.com/LibreDsc/dsc-vscode-completion/issues/41))
 
 ## [2026.8.0] - 2026-12-11
 

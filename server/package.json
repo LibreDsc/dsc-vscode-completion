@@ -1,0 +1,36 @@
+{
+  "name": "@libredsc/dsc-language-server",
+  "version": "2026.8.0",
+  "description": "Language server for Microsoft Desired State Configuration (DSC) configuration documents: suggestions, checks, hover and expression highlighting in any editor or agent that speaks the Language Server Protocol.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LibreDsc/dsc-vscode-completion.git",
+    "directory": "server"
+  },
+  "homepage": "https://github.com/LibreDsc/dsc-vscode-completion/blob/main/docs/index.md",
+  "bugs": {
+    "url": "https://github.com/LibreDsc/dsc-vscode-completion/issues"
+  },
+  "keywords": [
+    "dsc",
+    "desired-state-configuration",
+    "language-server",
+    "lsp",
+    "yaml",
+    "json"
+  ],
+  "bin": {
+    "dsc-language-server": "bin/dsc-language-server.js"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
