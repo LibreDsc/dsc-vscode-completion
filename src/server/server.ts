@@ -14,12 +14,13 @@ import { DscLanguageServer } from './languageServer';
 const USAGE = [
     'Language server for Microsoft DSC configuration documents.',
     '',
-    'Usage: node server.js <transport>',
+    'Usage: dsc-language-server <transport>',
     '',
     '  --stdio            talk over standard input and output',
     '  --node-ipc         talk over the Node.js channel to the process that started the server',
     '  --socket=<port>    talk over a socket',
     '  --pipe=<name>      talk over a named pipe',
+    '  --version          show the version',
     '  --help             show this text',
     '',
 ].join('\n');
@@ -29,6 +30,11 @@ const TRANSPORTS = ['--stdio', '--node-ipc', '--socket', '--pipe'];
 
 if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(USAGE);
+    process.exit(0);
+}
+if (args.includes('--version') || args.includes('-v')) {
+    // Set by the `dsc-language-server` command; the copy inside the VS Code extension has the version of the extension.
+    process.stdout.write(`${process.env.DSC_LANGUAGE_SERVER_VERSION ?? 'unknown'}\n`);
     process.exit(0);
 }
 if (!args.some(arg => TRANSPORTS.some(transport => arg === transport || arg.startsWith(`${transport}=`)))) {

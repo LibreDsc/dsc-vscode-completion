@@ -27,5 +27,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dsc-vscode-completion-${{ github.sha }}
-          path: bin/*.vsix
+          path: |
+            bin/*.vsix
+            bin/*.tgz
           if-no-files-found: error

@@ -30,6 +30,7 @@ const DEBUG_PORT = 6009;
  */
 export class DscServer implements vscode.Disposable {
     private readonly serverModule: string;
+    private readonly version: string;
     private readonly changed = new vscode.EventEmitter<void>();
     private current: ServerStatus = IDLE_STATUS;
     /** The client, once the server it talks to is up. A start that failed leaves nothing here. */
@@ -41,13 +42,16 @@ export class DscServer implements vscode.Disposable {
 
     constructor(context: vscode.ExtensionContext, private readonly log: Logger) {
         this.serverModule = context.asAbsolutePath(path.join('out', 'server.js'));
+        this.version = String(context.extension.packageJSON.version ?? '');
     }
 
     private createClient(): LanguageClient {
         const module = this.serverModule;
+        // The server reports this as its version; the extension and its server are released together.
+        const env = { ...process.env, DSC_LANGUAGE_SERVER_VERSION: this.version };
         const serverOptions: ServerOptions = {
-            run: { module, transport: TransportKind.ipc },
-            debug: { module, transport: TransportKind.ipc, options: { execArgv: ['--nolazy', `--inspect=${DEBUG_PORT}`] } },
+            run: { module, transport: TransportKind.ipc, options: { env } },
+            debug: { module, transport: TransportKind.ipc, options: { env, execArgv: ['--nolazy', `--inspect=${DEBUG_PORT}`] } },
         };
         const clientOptions: LanguageClientOptions = {
             documentSelector: DOCUMENT_SELECTOR,

@@ -2,16 +2,19 @@
 
 <#
 .SYNOPSIS
-    Builds, tests and packages the DSC completion extension.
+    Builds, tests and packages the DSC completion extension and its language server.
 
 .DESCRIPTION
     Runs the same steps as CI: install dependencies, lint, type-check, run the
     unit tests and bundle the extension. With -Package the extension is packed
-    into a .vsix in the output folder. With -Publish that .vsix is also
-    published to the VS Code Marketplace.
+    into a .vsix in the output folder, and the language server into the .tgz of
+    its npm package (@libredsc/dsc-language-server). With -Publish the .vsix is
+    also published to the VS Code Marketplace; the npm package is published by
+    the release workflow.
 
     With -Version the script prepares a release instead of building: it sets
-    the version in package.json and package-lock.json and moves the entries
+    the version in package.json, package-lock.json and server/package.json
+    (the extension and the language server share one version) and moves the entries
     under [Unreleased] in CHANGELOG.md to a section for that version.
     With -ReleaseNotes it returns the CHANGELOG.md section of the current version.
 
@@ -22,14 +25,15 @@
     Skips linting, type-checking and the unit tests.
 
 .PARAMETER Package
-    Packs the extension into a .vsix file in the output folder.
+    Packs the extension into a .vsix file and the language server into a .tgz
+    file, both in the output folder.
 
 .PARAMETER Publish
     Packs the extension and publishes the .vsix to the VS Code Marketplace.
     Requires a Marketplace token in the VSCE_PAT environment variable.
 
 .PARAMETER OutputPath
-    Folder that receives the .vsix file. Defaults to 'bin' in the repository root.
+    Folder that receives the .vsix and .tgz files. Defaults to 'bin' in the repository root.
 
 .PARAMETER Version
     Prepares a release with this version, for example 2026.2.0. Must be higher
@@ -46,7 +50,7 @@
 .EXAMPLE
     ./build.ps1 -Package
 
-    Runs all checks and writes the .vsix to the bin folder.
+    Runs all checks and writes the .vsix and the .tgz to the bin folder.
 
 .EXAMPLE
     ./build.ps1 -Clean -Publish
@@ -60,7 +64,7 @@
     2026.2.0 section, ready to be reviewed and committed.
 
 .OUTPUTS
-    System.IO.FileInfo. The .vsix file, when -Package or -Publish is used.
+    System.IO.FileInfo. The .vsix file and the .tgz file, when -Package or -Publish is used.
     System.String. The release notes, when -ReleaseNotes is used.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Build')]
@@ -125,6 +129,10 @@ if ($Publish -and -not $env:VSCE_PAT) {
 
 Push-Location $PSScriptRoot
 try {
+    # A relative path counts from the repository root. The tools that get the path each have their own
+    # idea of what it is relative to, and npx even reads 'folder/name.tgz' as a GitHub repository.
+    $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+
     $manifest = Get-Content 'package.json' -Raw | ConvertFrom-Json
 
     if ($ReleaseNotes) {
@@ -146,6 +154,16 @@ try {
         }
 
         Invoke-Step 'Set version' { npm version $Version --no-git-tag-version }
+        # The language server is published to npm with the version of the extension.
+        Invoke-Step 'Set version of the language server' {
+            Push-Location (Join-Path $PSScriptRoot 'server')
+            try {
+                npm version $Version --no-git-tag-version
+            }
+            finally {
+                Pop-Location
+            }
+        }
         Invoke-Step 'Update changelog' {
             $newline = $changelog.Contains("`r`n") ? "`r`n" : "`n"
             $headings = "## [Unreleased]$newline$newline## [$Version] - $(Get-Date -Format 'yyyy-MM-dd')"
@@ -188,13 +206,30 @@ try {
     # Packaging runs the vscode:prepublish script, which creates the minified bundle.
     Invoke-Step 'Package' { npx --yes '@vscode/vsce@4' package --out $vsix }
 
+    # The npm package takes the server bundle that was just built for the extension.
+    $serverManifest = Get-Content (Join-Path 'server' 'package.json') -Raw | ConvertFrom-Json
+    $tgz = Join-Path $OutputPath "$($serverManifest.name.TrimStart('@').Replace('/', '-'))-$($serverManifest.version).tgz"
+    Invoke-Step 'Package the language server' {
+        node scripts/prepare-server-package.js
+        if ($LASTEXITCODE -eq 0) {
+            npm pack ./server --pack-destination $OutputPath
+        }
+    }
+
+    Write-Host '==> Check the language server package' -ForegroundColor Cyan
+    # Installs the .tgz the way a user would and runs the command it provides.
+    $reported = npx --yes --package $tgz dsc-language-server --version | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0 -or "$reported".Trim() -ne $serverManifest.version) {
+        throw "The command of $tgz answered '$reported' to --version; expected '$($serverManifest.version)'."
+    }
+
     if ($Publish) {
         Invoke-Step 'Publish to VS Code Marketplace' {
             npx --yes '@vscode/vsce@4' publish --packagePath $vsix
         }
     }
 
-    Get-Item $vsix
+    Get-Item $vsix, $tgz
 }
 finally {
     Pop-Location

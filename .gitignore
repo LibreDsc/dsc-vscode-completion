@@ -142,3 +142,9 @@ DSC/
 
 # Demo purposes
 demo/*
+# The npm package of the language server: what the build copies into it
+server/lib/
+server/LICENSE
+
+# The licenses of the packages in the bundles, written by the build
+THIRD-PARTY-NOTICES.txt

@@ -236,7 +236,10 @@ export class DscLanguageServer {
         this.features = clientFeatures(params.capabilities);
         const options = params.initializationOptions;
         this.options = typeof options === 'object' && options !== null ? options as DscInitializationOptions : {};
-        this.startupSection = dscSection(this.options.settings);
+        // Some clients send one object both as these options and as their settings later on, and
+        // then the settings sit under `dsc` here as well.
+        this.startupSection = dscSection(this.options.settings)
+            ?? (this.options.dsc === undefined ? undefined : dscSection(this.options.dsc));
         if (this.startupSection) {
             this.settings = settingsFromObject(this.startupSection);
         }
@@ -255,7 +258,7 @@ export class DscLanguageServer {
                 semanticTokensProvider: { legend: semanticTokensLegend(this.options.expressionTokenTypes === true), full: true },
                 executeCommandProvider: { commands: Object.values(SERVER_COMMANDS) },
             },
-            serverInfo: { name: 'dsc-language-server' },
+            serverInfo: { name: 'dsc-language-server', version: process.env.DSC_LANGUAGE_SERVER_VERSION },
         };
     }
 

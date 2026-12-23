@@ -3,6 +3,7 @@ src/**
 test/**
 out/test/**
 out/schemaUtils.*
+out/meta.json
 *.ts
 tsconfig.json
 .gitignore
@@ -14,3 +15,5 @@ bin/**
 build.ps1
 demo/**
 ROADMAP.md
+docs/**
+server/**

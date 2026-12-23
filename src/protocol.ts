@@ -65,6 +65,12 @@ export interface DscInitializationOptions {
      */
     settings?: unknown;
     /**
+     * The same settings under the name of their section. A client that sends one object as its
+     * `initializationOptions` and as its settings (Helix does) can then write them once, as
+     * `{ "dsc": { … } }`. `settings` wins when both are there.
+     */
+    dsc?: unknown;
+    /**
      * The client has the commands that run a document (`dsc.config.*`, `dsc.instance.*`). The
      * server only sends code lenses to clients that say so, because the lenses point at them.
      */
