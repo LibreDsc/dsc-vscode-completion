@@ -46,7 +46,7 @@ jobs:
       # No cache of packages here: what is released is built from a fresh install. This version
       # of the action only caches when asked to.
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "22"
 
@@ -89,7 +89,7 @@ jobs:
     steps:
       - name: Setup Node.js
         # This version only caches packages when asked to, and it isn't asked.
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
