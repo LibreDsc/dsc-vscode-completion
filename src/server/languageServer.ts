@@ -3,7 +3,6 @@
 
 import * as path from 'path';
 import {
-    ClientCapabilities,
     CodeActionKind,
     CodeLensRefreshRequest,
     Connection,
@@ -12,6 +11,7 @@ import {
     ExecuteCommandParams,
     InitializeParams,
     InitializeResult,
+    PositionEncodingKind,
     TextDocumentSyncKind,
     TextDocuments,
     WatchKind,
@@ -33,8 +33,9 @@ import {
     STATUS_NOTIFICATION,
     ServerStatus,
 } from '../protocol';
-import { DEFAULT_SETTINGS, Settings, settingsFromObject } from '../settings';
+import { DEFAULT_SETTINGS, Settings, dscSection, mergeSections, pushedDscSection, settingsFromObject } from '../settings';
 import { ResourceInfo } from '../types';
+import { ClientFeatures, clientFeatures } from './clientFeatures';
 import { provideCodeLenses } from './codeLens';
 import { ServerContext, isDscTextDocument } from './context';
 import { DiagnosticsFeature } from './diagnostics';
@@ -47,7 +48,7 @@ import {
     provideSignatureHelp,
 } from './languageFeatures';
 import { ManifestWatcher } from './manifestWatcher';
-import { SEMANTIC_TOKENS_LEGEND, provideSemanticTokens } from './semanticTokens';
+import { provideSemanticTokens, semanticTokensLegend } from './semanticTokens';
 import { ConnectionLog } from './serverLog';
 
 /** How long the first read of the settings may take before the server goes on with what it has. */
@@ -96,7 +97,9 @@ export class DscLanguageServer {
 
     private settings: Settings = { ...DEFAULT_SETTINGS };
     private options: DscInitializationOptions = {};
-    private capabilities: ClientCapabilities = {};
+    private features: ClientFeatures = clientFeatures(undefined);
+    /** The settings the client passed when it started the server; what it sends later goes on top of them. */
+    private startupSection: Record<string, unknown> | undefined;
     private started = false;
     private disposed = false;
     private disposing: Promise<void> | undefined;
@@ -108,13 +111,13 @@ export class DscLanguageServer {
     });
 
     private readonly refreshSemanticTokens = debounce(() => {
-        if (!this.disposed && this.capabilities.workspace?.semanticTokens?.refreshSupport) {
+        if (!this.disposed && this.features.semanticTokensRefresh) {
             this.connection.languages.semanticTokens.refresh().catch(() => undefined);
         }
     }, REFRESH_DEBOUNCE_MS);
 
     private readonly refreshCodeLenses = debounce(() => {
-        if (!this.disposed && this.options.runCommands && this.capabilities.workspace?.codeLens?.refreshSupport) {
+        if (!this.disposed && this.options.runCommands && this.features.codeLensRefresh) {
             this.connection.sendRequest(CodeLensRefreshRequest.type).catch(() => undefined);
         }
     }, REFRESH_DEBOUNCE_MS);
@@ -149,7 +152,7 @@ export class DscLanguageServer {
             evaluator: this.evaluator,
             settings: () => this.settings,
             options: () => this.options,
-            capabilities: () => this.capabilities,
+            features: () => this.features,
             ready: () => this.whenReady,
             ensureStarted: () => this.ensureStarted(),
         };
@@ -230,15 +233,18 @@ export class DscLanguageServer {
     }
 
     private initialize(params: InitializeParams): InitializeResult {
-        this.capabilities = params.capabilities;
+        this.features = clientFeatures(params.capabilities);
         const options = params.initializationOptions;
         this.options = typeof options === 'object' && options !== null ? options as DscInitializationOptions : {};
-        if (this.options.settings !== undefined) {
-            this.settings = settingsFromObject(this.options.settings);
+        this.startupSection = dscSection(this.options.settings);
+        if (this.startupSection) {
+            this.settings = settingsFromObject(this.startupSection);
         }
 
         return {
             capabilities: {
+                // Positions count UTF-16 code units, which every client can do and is what the documents are kept in.
+                positionEncoding: PositionEncodingKind.UTF16,
                 textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
                 completionProvider: { triggerCharacters: COMPLETION_TRIGGER_CHARACTERS },
                 hoverProvider: true,
@@ -246,7 +252,7 @@ export class DscLanguageServer {
                 codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
                 codeLensProvider: this.options.runCommands ? { resolveProvider: false } : undefined,
                 documentLinkProvider: { resolveProvider: false },
-                semanticTokensProvider: { legend: SEMANTIC_TOKENS_LEGEND, full: true },
+                semanticTokensProvider: { legend: semanticTokensLegend(this.options.expressionTokenTypes === true), full: true },
                 executeCommandProvider: { commands: Object.values(SERVER_COMMANDS) },
             },
             serverInfo: { name: 'dsc-language-server' },
@@ -254,11 +260,10 @@ export class DscLanguageServer {
     }
 
     private async initialized(): Promise<void> {
-        const workspace = this.capabilities.workspace;
-        if (workspace?.didChangeConfiguration?.dynamicRegistration) {
+        if (this.features.configurationRegistration) {
             this.connection.client.register(DidChangeConfigurationNotification.type, undefined).catch(() => undefined);
         }
-        if (workspace?.didChangeWatchedFiles?.dynamicRegistration) {
+        if (this.features.watchedFilesRegistration) {
             this.connection.client.register(DidChangeWatchedFilesNotification.type, {
                 watchers: [{ globPattern: INCLUDE_TARGET_GLOB, kind: WatchKind.Create | WatchKind.Delete }],
             }).catch(() => undefined);
@@ -294,7 +299,7 @@ export class DscLanguageServer {
 
     /** Asks the client for the `dsc` settings. Undefined when it can't be asked or doesn't answer. */
     private async pullSettings(): Promise<Settings | undefined> {
-        if (!this.capabilities.workspace?.configuration) {
+        if (!this.features.configuration) {
             return undefined;
         }
         try {
@@ -306,19 +311,26 @@ export class DscLanguageServer {
             if (timer) {
                 clearTimeout(timer);
             }
-            return section === undefined || section === null ? undefined : settingsFromObject(section);
+            return this.settingsWith(section);
         } catch (error) {
             this.log.debug(`The client did not return the dsc settings: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
         }
     }
 
+    /**
+     * The settings with what the client sent laid over what it passed at the start. A client that
+     * only sends the settings it has changed doesn't put the others back to their defaults this way.
+     */
+    private settingsWith(received: unknown): Settings | undefined {
+        const section = dscSection(received);
+        return section ? settingsFromObject(mergeSections(this.startupSection, section)) : undefined;
+    }
+
     private async configurationChanged(pushed: unknown): Promise<void> {
         // A client that can be asked is asked; one that can't sends the settings along.
         let next = await this.pullSettings();
-        if (!next && typeof pushed === 'object' && pushed !== null && 'dsc' in pushed) {
-            next = settingsFromObject((pushed as { dsc: unknown }).dsc);
-        }
+        next ??= this.settingsWith(pushedDscSection(pushed));
         if (next) {
             this.applySettings(next);
         }

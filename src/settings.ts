@@ -78,6 +78,45 @@ export function readSettings(get: (key: string) => unknown): Settings {
     };
 }
 
+function isSection(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The `dsc` section out of what a client sent as its settings. Clients differ in what they send:
+ * the section itself, or everything they have with the section under `dsc`. Undefined when it is neither.
+ */
+export function dscSection(value: unknown): Record<string, unknown> | undefined {
+    if (!isSection(value)) {
+        return undefined;
+    }
+    return isSection(value.dsc) ? value.dsc : value;
+}
+
+/**
+ * The `dsc` section out of settings a client sent without being asked for that section. They can be
+ * about any server the client talks to, so only what is under `dsc` counts. Undefined when there is none.
+ */
+export function pushedDscSection(value: unknown): Record<string, unknown> | undefined {
+    return isSection(value) && isSection(value.dsc) ? value.dsc : undefined;
+}
+
+/**
+ * Lays one settings section over another: what `over` sets wins, what it leaves out (or sets to
+ * null, which is how a client says "not set") stays as it is in `base`.
+ */
+export function mergeSections(base: Record<string, unknown> | undefined, over: Record<string, unknown> | undefined): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...base };
+    for (const [key, value] of Object.entries(over ?? {})) {
+        if (value === null || value === undefined) {
+            continue;
+        }
+        const current = merged[key];
+        merged[key] = isSection(value) && isSection(current) ? mergeSections(current, value) : value;
+    }
+    return merged;
+}
+
 /** Builds the settings from the `dsc` section as a nested object, the form a language client sends it in. */
 export function settingsFromObject(section: unknown): Settings {
     return readSettings(key => {

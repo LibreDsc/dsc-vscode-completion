@@ -1,7 +1,7 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { ClientCapabilities, Connection, Range, TextDocuments } from 'vscode-languageserver';
+import { Connection, Range, TextDocuments } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { URI } from 'vscode-uri';
 import { DscLocator } from '../discovery/dscLocator';
@@ -9,9 +9,11 @@ import { ExpressionEvaluator } from '../discovery/expressionEvaluator';
 import { DscMcpBridge } from '../discovery/mcpBridge';
 import { ResourceRegistry } from '../discovery/resourceRegistry';
 import { SecurityContextProbe } from '../discovery/securityContext';
+import { SCHEMA_SEARCH_LENGTH, documentFormat, isConfigurationDocument } from '../language/documentKind';
 import { DscInitializationOptions } from '../protocol';
-import { DSC_FILE_PATTERN, DSC_LANGUAGE_IDS, Settings, isJsonLanguage } from '../settings';
+import { Settings } from '../settings';
 import { Log, OffsetRange } from '../types';
+import { ClientFeatures } from './clientFeatures';
 
 /** What every feature of the server works with. */
 export interface ServerContext {
@@ -27,26 +29,35 @@ export interface ServerContext {
     settings(): Settings;
     /** What the client passed when it started the server. */
     options(): DscInitializationOptions;
-    capabilities(): ClientCapabilities;
+    /** What the client said it can do. */
+    features(): ClientFeatures;
     /** Resolves once the settings have been read for the first time. */
     ready(): Promise<void>;
     /** Starts resource discovery, the first time it is called. */
     ensureStarted(): void;
 }
 
-export function isDscTextDocument(document: TextDocument): boolean {
-    if (!DSC_LANGUAGE_IDS.includes(document.languageId)) {
-        return false;
-    }
+/** The path in the address of a document, which is what tells its name and extension. */
+function pathOf(uri: string): string {
     try {
-        return DSC_FILE_PATTERN.test(URI.parse(document.uri).path);
+        return URI.parse(uri).path;
     } catch {
-        return false;
+        return uri;
     }
 }
 
+/**
+ * Whether a document is a DSC configuration document. The server decides this itself, from the
+ * name of the file and from the `$schema` the document starts with: a client may tell it about
+ * every YAML and JSON file, and it has nothing to say about the others.
+ */
+export function isDscTextDocument(document: TextDocument): boolean {
+    return isConfigurationDocument(pathOf(document.uri), document.languageId, () =>
+        document.getText({ start: { line: 0, character: 0 }, end: document.positionAt(SCHEMA_SEARCH_LENGTH) }));
+}
+
 export function isJsonTextDocument(document: TextDocument): boolean {
-    return isJsonLanguage(document.languageId);
+    return documentFormat(pathOf(document.uri), document.languageId) === 'json';
 }
 
 export function toRange(document: TextDocument, range: OffsetRange): Range {

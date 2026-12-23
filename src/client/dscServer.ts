@@ -58,6 +58,9 @@ export class DscServer implements vscode.Disposable {
                 refreshCommand: 'dsc.refresh',
                 retriggerCommand: 'editor.action.triggerSuggest',
                 logNotifications: true,
+                // package.json tells VS Code how to color the server's own token types; with the
+                // standard ones the outer brackets of an expression would lose their own color.
+                expressionTokenTypes: true,
             }),
         };
         const client = new LanguageClient('dsc', 'Microsoft DSC', serverOptions, clientOptions);

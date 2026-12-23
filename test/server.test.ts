@@ -24,6 +24,7 @@ import {
     StreamMessageReader,
     StreamMessageWriter,
     TextDocumentEdit,
+    TextEdit,
     createProtocolConnection,
 } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
@@ -46,6 +47,17 @@ interface Waiter<T> {
     resolve: (value: T) => void;
 }
 
+/**
+ * What the client of most tests says it can do: no more than taking a quick fix with its edit, and
+ * sending back what came with a problem. No snippets, no Markdown, and it can't be asked for settings.
+ */
+const MINIMAL: ClientCapabilities = {
+    textDocument: {
+        publishDiagnostics: { dataSupport: true },
+        codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix'] } } },
+    },
+};
+
 /** A language client that is just enough to test the server with. */
 class TestClient {
     private readonly process: ChildProcess;
@@ -56,6 +68,11 @@ class TestClient {
     private readonly versions = new Map<string, number>();
     readonly protocolErrors: string[] = [];
     readonly logs: string[] = [];
+    /** What the client answers when the server asks for the `dsc` settings. */
+    configuration: unknown = null;
+    /** Milliseconds the client takes to answer that. */
+    configurationDelay = 0;
+    configurationRequests = 0;
     status: ServerStatus | undefined;
     initializeResult!: InitializeResult;
 
@@ -111,24 +128,30 @@ class TestClient {
         });
         // The server may ask to register for notifications or to redraw; a simple client says yes.
         this.connection.onRequest('client/registerCapability', () => null);
+        this.connection.onRequest('workspace/configuration', async (params: { items: unknown[] }) => {
+            this.configurationRequests++;
+            await new Promise(resolve => setTimeout(resolve, this.configurationDelay));
+            return params.items.map(() => this.configuration);
+        });
         this.connection.onRequest('workspace/semanticTokens/refresh', () => null);
         this.connection.onRequest('workspace/codeLens/refresh', () => null);
         this.connection.listen();
     }
 
-    /** @param capabilities What the client says it can do, on top of sending a problem's `data` back. */
-    async initialize(options: DscInitializationOptions = {}, capabilities: ClientCapabilities = {}): Promise<InitializeResult> {
+    /** @param capabilities What the client says it can do. */
+    async initialize(options: DscInitializationOptions = {}, capabilities: ClientCapabilities = MINIMAL): Promise<InitializeResult> {
         this.initializeResult = await this.connection.sendRequest('initialize', {
             processId: process.pid,
             rootUri: null,
-            capabilities: {
-                ...capabilities,
-                textDocument: { ...capabilities.textDocument, publishDiagnostics: { dataSupport: true } },
-            },
+            capabilities,
             initializationOptions: options,
         }) as InitializeResult;
         await this.connection.sendNotification('initialized', {});
         return this.initializeResult;
+    }
+
+    notify(method: string, params: unknown): void {
+        void this.connection.sendNotification(method, params);
     }
 
     open(uri: string, languageId: string, text: string): void {
@@ -198,6 +221,15 @@ function positionAfter(text: string, marker: string): { line: number; character:
     return { line: before.length - 1, character: before[before.length - 1].length };
 }
 
+/** A document after a suggestion was accepted, in a client that puts the text in as it is. */
+function acceptLiterally(text: string, item: CompletionItem): string {
+    const { range, newText } = item.textEdit as TextEdit;
+    const lines = text.split('\n');
+    const line = lines[range.start.line];
+    lines[range.start.line] = line.slice(0, range.start.character) + newText + line.slice(range.end.character);
+    return lines.join('\n');
+}
+
 function markdownOf(value: unknown): string {
     return typeof value === 'string' ? value : (value as MarkupContent).value;
 }
@@ -220,6 +252,9 @@ const DOCUMENT = [
     "      output: \"[notAFunction('x')]\"",
     '',
 ].join('\n');
+
+/** The same text as somebody else's file: it says it follows another schema. */
+const OTHER_DOCUMENT = DOCUMENT.replace('https://aka.ms/dsc/schemas/v3/bundled/config/document.json', 'https://example.com/schemas/inventory.json');
 
 describe('Language server over standard input and output', function () {
     // The server is started through ts-node; give slow machines room.
@@ -250,6 +285,13 @@ describe('Language server over standard input and output', function () {
         assert.ok(capabilities.semanticTokensProvider);
         assert.deepStrictEqual(capabilities.executeCommandProvider?.commands, [SERVER_COMMANDS.refresh, SERVER_COMMANDS.clearCache]);
         assert.strictEqual(capabilities.codeLensProvider, undefined);
+        assert.strictEqual(capabilities.positionEncoding, 'utf-16');
+        // The names every editor knows, and none of the server's own.
+        const types = capabilities.semanticTokensProvider!.legend.tokenTypes;
+        for (const type of ['function', 'namespace', 'property', 'operator']) {
+            assert.ok(types.includes(type), `expected ${type} in ${JSON.stringify(types)}`);
+        }
+        assert.deepStrictEqual(types.filter(type => type.startsWith('dsc')), []);
     });
 
     it('reports problems in a configuration document', async () => {
@@ -355,6 +397,37 @@ describe('Language server over standard input and output', function () {
         // This client didn't say it can insert snippets, so it gets none: no tab stops, no placeholders.
         const snippetLike = items.filter(item => item.insertTextFormat === 2 || /\$\d|\$\{\d/.test(item.textEdit?.newText ?? ''));
         assert.deepStrictEqual(snippetLike.map(item => item.label), []);
+        // Nor did it say it shows Markdown, so what explains a suggestion is plain text.
+        const documented = items.filter(item => item.documentation !== undefined);
+        assert.ok(documented.length > 0, 'expected suggestions with an explanation');
+        for (const item of documented) {
+            const documentation = item.documentation as MarkupContent;
+            assert.strictEqual(documentation.kind, 'plaintext', item.label);
+            assert.ok(!/\*\*|`/.test(documentation.value), `${item.label}: ${documentation.value}`);
+        }
+    });
+
+    it('indents the lines of a suggestion for a client that puts the text in as it is', async () => {
+        const document = uri('indentation.dsc.yaml');
+        const text = [
+            '$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+            'resources:',
+            '  - name: Greeting',
+            '    type: Microsoft.DSC.Debug/Echo',
+            '    ',
+        ].join('\n');
+        client.open(document, 'yaml', text);
+        const items = await client.request<CompletionItem[] | null>('textDocument/completion', {
+            textDocument: { uri: document },
+            position: { line: 4, character: 4 },
+            context: { triggerKind: 1 },
+        });
+        const dependsOn = items?.find(item => item.label === 'dependsOn');
+        assert.ok(dependsOn, `expected dependsOn in ${JSON.stringify(items?.map(item => item.label))}`);
+        // The entry belongs to the instance; two columns less and it would be a new instance.
+        assert.deepStrictEqual(acceptLiterally(text, dependsOn).split('\n').slice(4), ['    dependsOn:', '      - ']);
+        assert.strictEqual(dependsOn.insertTextMode, undefined);
+        client.close(document);
     });
 
     it('suggests functions inside an expression', async () => {
@@ -384,6 +457,9 @@ describe('Language server over standard input and output', function () {
         assert.ok(hover, 'expected a hover');
         assert.ok(markdownOf(hover.contents).toLowerCase().includes('concat'));
         assert.strictEqual(hover.range?.start.line, position.line);
+        // As plain text, for a client that didn't say it shows Markdown.
+        assert.strictEqual((hover.contents as MarkupContent).kind, 'plaintext');
+        assert.ok(!/\*\*|`/.test(markdownOf(hover.contents)), markdownOf(hover.contents));
     });
 
     it('shows the signature of the function being called', async () => {
@@ -411,7 +487,7 @@ describe('Language server over standard input and output', function () {
         for (let index = 3; index < tokens.data.length; index += 5) {
             used.add(legend.tokenTypes[tokens.data[index]]);
         }
-        assert.ok(used.has('dscExpressionFunction'), `expected a function token in ${JSON.stringify([...used])}`);
+        assert.ok(used.has('function'), `expected a function token in ${JSON.stringify([...used])}`);
     });
 
     it('links to an included file that exists', async () => {
@@ -455,10 +531,83 @@ describe('Language server over standard input and output', function () {
         assert.ok(missing(last)[0].includes('included.dsc.yaml'));
     });
 
+    it('takes a file for a configuration document by its $schema, for as long as it has it', async () => {
+        // Nothing in the name says what it is.
+        const document = uri('machine.yaml');
+        client.open(document, 'yaml', DOCUMENT);
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        const hover = await client.request<Hover | null>('textDocument/hover', { textDocument: { uri: document }, position: positionAfter(DOCUMENT, '"[con') });
+        assert.ok(hover, 'expected a hover');
+
+        // With another schema it is somebody else's file: the problems go and nothing is said about it.
+        client.replace(document, OTHER_DOCUMENT);
+        assert.deepStrictEqual(await client.waitForDiagnostics(document, params => params.diagnostics.length === 0), []);
+        assert.strictEqual(await client.request('textDocument/hover', { textDocument: { uri: document }, position: positionAfter(OTHER_DOCUMENT, '"[con') }), null);
+
+        client.replace(document, DOCUMENT);
+        await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        client.close(document);
+    });
+
+    it('goes by the file name when the client names the language its own way', async () => {
+        const document = uri('editor.dsc.yaml');
+        client.open(document, 'some-editor-yaml', DOCUMENT);
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        client.close(document);
+    });
+
+    it('counts positions the way the protocol does when a line has characters outside the basic range', async () => {
+        // Each of these takes two units in UTF-16 (the second one four); a count of characters or bytes would be off.
+        const text = [
+            '$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+            'resources:',
+            '  - name: Emoji',
+            '    type: Microsoft.DSC.Debug/Echo',
+            '    properties:',
+            "      \"\u{1F600}\u{1F44D}\u{1F3FD}\": \"[notAFunction('x')]\"",
+            '',
+        ].join('\n');
+        const line = text.split('\n')[5];
+        const start = line.indexOf('notAFunction');
+        assert.ok(start > [...line].indexOf('n', [...line].indexOf('[')), 'expected the line to be longer in UTF-16 units than in characters');
+
+        const document = uri('emoji.dsc.yaml');
+        client.open(document, 'yaml', text);
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.some(d => d.code === 'unknownFunction'));
+        const unknown = diagnostics.find(diagnostic => diagnostic.code === 'unknownFunction')!;
+        assert.deepStrictEqual(unknown.range, { start: { line: 5, character: start }, end: { line: 5, character: start + 'notAFunction'.length } });
+
+        // The same place in the highlighting, which counts from the token before.
+        const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
+        const starts: number[] = [];
+        let tokenLine = 0;
+        let character = 0;
+        for (let index = 0; index < tokens.data.length; index += 5) {
+            character = tokens.data[index] === 0 ? character + tokens.data[index + 1] : tokens.data[index + 1];
+            tokenLine += tokens.data[index];
+            if (tokenLine === 5 && tokens.data[index + 2] === 'notAFunction'.length) {
+                starts.push(character);
+            }
+        }
+        assert.deepStrictEqual(starts, [start]);
+
+        const items = await client.request<CompletionItem[] | null>('textDocument/completion', {
+            textDocument: { uri: document },
+            position: { line: 5, character: start + 1 },
+            context: { triggerKind: 1 },
+        });
+        // A suggestion replaces the name that is being typed, from where it starts.
+        const edit = items?.find(item => item.label === 'not')?.textEdit as { range: { start: { line: number; character: number } } } | undefined;
+        assert.deepStrictEqual(edit?.range.start, { line: 5, character: start });
+        client.close(document);
+    });
+
     it('stays silent in a file that is not a configuration document', async () => {
         const document = uri('plain.yaml');
-        client.open(document, 'yaml', DOCUMENT);
-        const position = positionAfter(DOCUMENT, '"[con');
+        client.open(document, 'yaml', OTHER_DOCUMENT);
+        const position = positionAfter(OTHER_DOCUMENT, '"[con');
         assert.strictEqual(await client.request('textDocument/completion', { textDocument: { uri: document }, position }), null);
         assert.strictEqual(await client.request('textDocument/hover', { textDocument: { uri: document }, position }), null);
         const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
@@ -491,10 +640,14 @@ describe('Language server for a client that can do more', function () {
     before(async () => {
         home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
         client = new TestClient(home);
-        await client.initialize({}, {
+        await client.initialize({ expressionTokenTypes: true }, {
             textDocument: {
-                completion: { completionItem: { snippetSupport: true } },
-                signatureHelp: { signatureInformation: { parameterInformation: { labelOffsetSupport: true } } },
+                ...MINIMAL.textDocument,
+                completion: { completionItem: { snippetSupport: true, documentationFormat: ['markdown', 'plaintext'] } },
+                hover: { contentFormat: ['markdown', 'plaintext'] },
+                signatureHelp: {
+                    signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true } },
+                },
             },
             workspace: { workspaceEdit: { documentChanges: true } },
         });
@@ -518,6 +671,25 @@ describe('Language server for a client that can do more', function () {
         const snippets = (items ?? []).filter(item => item.insertTextFormat === 2);
         assert.ok(snippets.length > 0, 'expected snippets');
         assert.ok(snippets.some(item => /\$\d|\$\{\d/.test(item.textEdit?.newText ?? '')), 'expected a tab stop or a placeholder');
+        const documented = (items ?? []).filter(item => item.documentation !== undefined);
+        assert.ok(documented.length > 0 && documented.every(item => (item.documentation as MarkupContent).kind === 'markdown'));
+    });
+
+    it('explains in Markdown', async () => {
+        const hover = await client.request<Hover | null>('textDocument/hover', {
+            textDocument: { uri: document },
+            position: positionAfter(DOCUMENT, '"[con'),
+        });
+        assert.ok(hover, 'expected a hover');
+        assert.strictEqual((hover.contents as MarkupContent).kind, 'markdown');
+        assert.ok(/\*\*|`/.test(markdownOf(hover.contents)), markdownOf(hover.contents));
+    });
+
+    it('uses its own names for the parts of an expression when the client asked for them', () => {
+        const types = client.initializeResult.capabilities.semanticTokensProvider!.legend.tokenTypes;
+        for (const type of ['dscExpressionBracket', 'dscExpressionPunctuation', 'dscExpressionNamespace', 'dscExpressionFunction', 'dscExpressionProperty']) {
+            assert.ok(types.includes(type), `expected ${type} in ${JSON.stringify(types)}`);
+        }
     });
 
     it('points a parameter out by its place in the signature', async () => {
@@ -549,6 +721,190 @@ describe('Language server for a client that can do more', function () {
         const change = edit.documentChanges[0] as TextDocumentEdit;
         assert.deepStrictEqual(change.textDocument, { uri: document, version: 1 });
         assert.ok(change.edits.length > 0);
+    });
+});
+
+describe('Language server for a client that says nothing about itself', function () {
+    this.timeout(60000);
+
+    let home: string;
+    let client: TestClient;
+    let document: string;
+
+    before(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
+        client = new TestClient(home);
+        // All it does is pass settings when it starts the server, the way a configuration file of an agent does.
+        await client.initialize({ settings: { dsc: { validation: { enabled: false }, semanticHighlighting: { enabled: false } } } }, {});
+        document = URI.file(path.join(home, 'quiet.dsc.yaml')).toString();
+        client.open(document, 'yaml', DOCUMENT);
+    });
+
+    after(async () => {
+        await client.stop();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('works with the settings it was started with, and asks the client for none', async () => {
+        const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
+        assert.deepStrictEqual(tokens.data, []);
+        // Longer than the wait before a document is checked.
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.strictEqual(client.reportedDiagnostics(document), undefined);
+        assert.strictEqual(client.configurationRequests, 0);
+    });
+
+    it('takes settings the client sends later, on top of the ones it started with', async () => {
+        client.notify('workspace/didChangeConfiguration', { settings: { dsc: { validation: { enabled: true } } } });
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        // The highlighting was turned off at the start and wasn't mentioned since.
+        const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
+        assert.deepStrictEqual(tokens.data, []);
+        assert.strictEqual(client.configurationRequests, 0);
+    });
+
+    it('leaves its settings alone when the client sends the ones of another server', async () => {
+        // Without `dsc` in it, this is about somebody else.
+        client.notify('workspace/didChangeConfiguration', { settings: { validation: { enabled: false }, yaml: { validate: true } } });
+        client.replace(document, `${DOCUMENT}\n`);
+        const diagnostics = await client.waitForDiagnostics(document, params => params.version === 2);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        client.replace(document, DOCUMENT);
+        await client.waitForDiagnostics(document, params => params.version === 3);
+    });
+
+    it('answers in plain text and offers no quick fix it could not hand over', async () => {
+        const hover = await client.request<Hover | null>('textDocument/hover', {
+            textDocument: { uri: document },
+            position: positionAfter(DOCUMENT, '"[con'),
+        });
+        assert.strictEqual((hover?.contents as MarkupContent | undefined)?.kind, 'plaintext');
+
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        const unused = diagnostics.find(diagnostic => markdownOf(diagnostic.message).includes('unused'))!;
+        // A client that didn't say it takes a quick fix with its edit only takes commands.
+        const actions = await client.request<unknown[]>('textDocument/codeAction', {
+            textDocument: { uri: document },
+            range: unused.range,
+            context: { diagnostics: [unused] },
+        });
+        assert.deepStrictEqual(actions, []);
+    });
+
+    it('writes nothing but the protocol to standard output', () => {
+        assert.deepStrictEqual(client.protocolErrors, []);
+    });
+});
+
+describe('Language server for a client that can be asked for its settings', function () {
+    this.timeout(60000);
+
+    let home: string;
+    let client: TestClient;
+    let document: string;
+
+    before(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
+        client = new TestClient(home);
+        // It has part of the settings itself; the rest stays as it was at the start.
+        client.configuration = { validation: { enabled: false } };
+        await client.initialize(
+            { settings: { validation: { enabled: true }, semanticHighlighting: { enabled: false } } },
+            { ...MINIMAL, workspace: { configuration: true } },
+        );
+        document = URI.file(path.join(home, 'asked.dsc.yaml')).toString();
+        client.open(document, 'yaml', DOCUMENT);
+    });
+
+    after(async () => {
+        await client.stop();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('lets what the client answers win over what it passed at the start', async () => {
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.strictEqual(client.reportedDiagnostics(document), undefined);
+        assert.ok(client.configurationRequests > 0, 'expected the server to ask for the settings');
+    });
+
+    it('asks again when the client says its settings changed', async () => {
+        const asked = client.configurationRequests;
+        client.configuration = { validation: { enabled: true } };
+        client.notify('workspace/didChangeConfiguration', { settings: null });
+        const diagnostics = await client.waitForDiagnostics(document, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        assert.ok(client.configurationRequests > asked);
+        // Still off: the client never answered anything about it.
+        const tokens = await client.request<SemanticTokens>('textDocument/semanticTokens/full', { textDocument: { uri: document } });
+        assert.deepStrictEqual(tokens.data, []);
+    });
+});
+
+describe('Language server while its first check waits', function () {
+    this.timeout(60000);
+
+    let home: string;
+    let client: TestClient;
+
+    before(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-server-test-'));
+        client = new TestClient(home);
+        // Nothing is checked before the settings are in, and this client takes its time.
+        client.configurationDelay = 1500;
+        await client.initialize({}, { ...MINIMAL, workspace: { configuration: true } });
+    });
+
+    after(async () => {
+        await client.stop();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('reports nothing about a file that stopped being a configuration document', async () => {
+        const changed = URI.file(path.join(home, 'changed.yaml')).toString();
+        const kept = URI.file(path.join(home, 'kept.yaml')).toString();
+        client.open(changed, 'yaml', DOCUMENT);
+        client.open(kept, 'yaml', DOCUMENT);
+        // The wait before a check is over by now, and the check itself waits for the settings.
+        await new Promise(resolve => setTimeout(resolve, 700));
+        client.replace(changed, OTHER_DOCUMENT);
+
+        const diagnostics = await client.waitForDiagnostics(kept, params => params.diagnostics.length > 0);
+        assert.ok(diagnostics.some(diagnostic => diagnostic.code === 'unknownFunction'));
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepStrictEqual(client.reportedDiagnostics(changed) ?? [], []);
+    });
+});
+
+describe('Language server on the command line', function () {
+    this.timeout(60000);
+
+    function run(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+        return new Promise(resolve => {
+            const child = spawn(process.execPath, ['--require', 'ts-node/register', SERVER_ENTRY, ...args], {
+                cwd: path.join(__dirname, '..'),
+                env: { ...process.env, TS_NODE_TRANSPILE_ONLY: '1' },
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            let stdout = '';
+            let stderr = '';
+            child.stdout.on('data', (chunk: Buffer) => stdout += chunk.toString('utf-8'));
+            child.stderr.on('data', (chunk: Buffer) => stderr += chunk.toString('utf-8'));
+            child.on('close', code => resolve({ code, stdout, stderr }));
+        });
+    }
+
+    it('says how to start it when no transport is given, and not on standard output', async () => {
+        const result = await run([]);
+        assert.strictEqual(result.code, 1);
+        assert.strictEqual(result.stdout, '');
+        assert.ok(result.stderr.includes('--stdio'), result.stderr);
+    });
+
+    it('explains itself when asked', async () => {
+        const result = await run(['--help']);
+        assert.strictEqual(result.code, 0);
+        assert.ok(result.stdout.includes('--stdio'), result.stdout);
     });
 });
 

@@ -84,7 +84,7 @@ function scalarText(ctx: CursorContext, value: unknown): string {
     return ctx.isJson ? JSON.stringify(value) : yamlScalar(value);
 }
 
-/** Indentation for lines a snippet adds below the current line; VS Code adds the line's own indent. */
+/** Indentation for lines a snippet adds below the current line, relative to that line. Whoever inserts the text adds the line's own indent. */
 function childIndent(ctx: CursorContext, levels = 1): string {
     return ' '.repeat(Math.max(0, ctx.keyColumn - ctx.lineIndent) + 2 * levels);
 }

@@ -6,7 +6,7 @@ import { describe, it } from 'mocha';
 import { knowledgeOf } from '../src/knowledge';
 import { buildModel, collectTypeNames } from '../src/language/docModel';
 import { parse } from '../src/language/yamlDoc';
-import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, documentGlobs, readSettings, settingsFromObject } from '../src/settings';
+import { DEFAULT_SETTINGS, DSC_FILE_PATTERN, documentGlobs, dscSection, mergeSections, pushedDscSection, readSettings, settingsFromObject } from '../src/settings';
 import { resource } from './helpers';
 
 describe('Settings', () => {
@@ -43,6 +43,42 @@ describe('Settings', () => {
     it('ignores values of the wrong type and treats an empty path as not set', () => {
         const settings = settingsFromObject({ path: '', discovery: { useMcp: 'no' }, validation: [], run: { traceLevel: 3 } });
         assert.deepStrictEqual(settings, DEFAULT_SETTINGS);
+    });
+
+    it('takes the settings as the section itself or with the section under its name', () => {
+        const section = { path: '/opt/dsc', validation: { enabled: false } };
+        assert.deepStrictEqual(dscSection(section), section);
+        assert.deepStrictEqual(dscSection({ dsc: section, yaml: { format: { enable: true } } }), section);
+        assert.strictEqual(dscSection(undefined), undefined);
+        assert.strictEqual(dscSection(null), undefined);
+        assert.strictEqual(dscSection('dsc'), undefined);
+        assert.strictEqual(dscSection([section]), undefined);
+    });
+
+    it('takes nothing from pushed settings that are about another server', () => {
+        const section = { validation: { enabled: false } };
+        assert.deepStrictEqual(pushedDscSection({ dsc: section, yaml: { validate: true } }), section);
+        for (const pushed of [{ path: '/x', yaml: { validate: true } }, {}, { dsc: null }, { dsc: 'x' }, null, undefined, []]) {
+            assert.strictEqual(pushedDscSection(pushed), undefined, JSON.stringify(pushed));
+        }
+    });
+
+    it('lays the settings a client sends later over the ones it started with', () => {
+        const startup = { path: '/opt/dsc', validation: { enabled: false }, discovery: { useMcp: false, adaptedResources: false } };
+        const merged = mergeSections(startup, { validation: { enabled: true }, discovery: { adaptedResources: true }, path: null });
+        assert.deepStrictEqual(merged, { path: '/opt/dsc', validation: { enabled: true }, discovery: { useMcp: false, adaptedResources: true } });
+        // Nothing is changed in what was passed in.
+        assert.strictEqual(startup.validation.enabled, false);
+
+        const settings = settingsFromObject(merged);
+        assert.strictEqual(settings.dscPath, '/opt/dsc');
+        assert.strictEqual(settings.validate, true);
+        assert.strictEqual(settings.useMcp, false);
+        assert.strictEqual(settings.adaptedResources, true);
+
+        assert.deepStrictEqual(mergeSections(undefined, { path: 'dsc' }), { path: 'dsc' });
+        assert.deepStrictEqual(mergeSections(startup, undefined), startup);
+        assert.deepStrictEqual(settingsFromObject(mergeSections(startup, {})), settingsFromObject(startup));
     });
 
     it('recognises the file names of configuration documents', () => {

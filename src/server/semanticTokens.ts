@@ -14,12 +14,47 @@ import { parse } from '../language/yamlDoc';
 import { ExpressionParseResult } from '../types';
 import { ServerContext, displayName, isDscTextDocument, isJsonTextDocument } from './context';
 
-export const SEMANTIC_TOKENS_LEGEND: SemanticTokensLegend = {
+/**
+ * The names every editor knows for the parts of an expression. The names that start with
+ * `dscExpression` are this server's own: they tell more apart (the outer brackets from the
+ * punctuation inside, for one), but only mean something to a client that was told about them.
+ */
+const STANDARD_TYPES: Record<SemanticTokenType, string> = {
+    dscExpressionBracket: 'operator',
+    dscExpressionPunctuation: 'operator',
+    dscExpressionNamespace: 'namespace',
+    dscExpressionFunction: 'function',
+    dscExpressionProperty: 'property',
+    type: 'type',
+    parameter: 'parameter',
+    variable: 'variable',
+    string: 'string',
+    number: 'number',
+    keyword: 'keyword',
+};
+
+const STANDARD_LEGEND: SemanticTokensLegend = {
+    tokenTypes: [...new Set(SEMANTIC_TOKEN_TYPES.map(type => STANDARD_TYPES[type]))],
+    tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
+};
+
+const EXPRESSION_LEGEND: SemanticTokensLegend = {
     tokenTypes: [...SEMANTIC_TOKEN_TYPES],
     tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
 };
 
-const TYPE_INDEX = new Map<SemanticTokenType, number>(SEMANTIC_TOKEN_TYPES.map((type, index) => [type, index]));
+/**
+ * The token types and modifiers the server uses, in the order it numbers them.
+ * @param expressionTokenTypes Whether the client asked for the `dscExpression…` types.
+ */
+export function semanticTokensLegend(expressionTokenTypes: boolean): SemanticTokensLegend {
+    return expressionTokenTypes ? EXPRESSION_LEGEND : STANDARD_LEGEND;
+}
+
+const STANDARD_INDEX = new Map<SemanticTokenType, number>(
+    SEMANTIC_TOKEN_TYPES.map(type => [type, STANDARD_LEGEND.tokenTypes.indexOf(STANDARD_TYPES[type])]),
+);
+const EXPRESSION_INDEX = new Map<SemanticTokenType, number>(SEMANTIC_TOKEN_TYPES.map((type, index) => [type, index]));
 const MODIFIER_MASK = new Map<SemanticTokenModifier, number>(
     SEMANTIC_TOKEN_MODIFIERS.map((modifier, index) => [modifier, 1 << index]),
 );
@@ -65,8 +100,9 @@ export async function provideSemanticTokens(ctx: ServerContext, params: Semantic
             }
         }
 
+        const typeIndexes = ctx.options().expressionTokenTypes === true ? EXPRESSION_INDEX : STANDARD_INDEX;
         for (const spec of getSemanticTokens(parsed, ctx.registry, parsedExpressions)) {
-            const typeIndex = TYPE_INDEX.get(spec.type);
+            const typeIndex = typeIndexes.get(spec.type);
             if (typeIndex === undefined) {
                 continue;
             }
