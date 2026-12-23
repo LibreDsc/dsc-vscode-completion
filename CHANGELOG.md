@@ -4,6 +4,14 @@ All notable changes to the DSC Configuration Completion extension will be docume
 
 ## [Unreleased]
 
+### Added
+
+- **Version requirements** for DSC using `directives.version` and for resources using `requireVersion` on an instance. If the requirement is not satisfied on this computer, a warning with the installed version will be shown rather than just failing the run (`Resource not found`, for example, for a resource). Version requirements are parsed like `dsc` does, so, for example, `3.4.0-preview.6` will not satisfy `>=3.0.0` and will show a warning. On hover of `requireVersion` or `directives.version`, you can see what version is installed on this computer and if it satisfies the requirement. This is a warning and not an error since a document can be created on one computer and executed on another ([#29](https://github.com/LibreDsc/dsc-vscode-completion/issues/29))
+
+### Fixed
+
+- **Multiple versions of a resource installed**: `dsc` shows all installed versions of a resource. The latest version is now the one being described and completed since that is the one `dsc` uses. Previously, it was the last one in the list.
+
 ## [2026.9.0] - 2026-12-23
 
 ### Added

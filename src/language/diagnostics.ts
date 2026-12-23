@@ -12,6 +12,7 @@ import { CallNode, EXPRESSION_SECTIONS, ParsedExpression, fromServerAst, isExpre
 import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from './securityContext';
+import { unmetVersionMessage, versionRequirements } from './versionRequirements';
 import {
     AliasLink, Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, aliasLinks, findPair, isAlias, isMap, isPair, isScalar, isSeq, keyOf, rangeOf,
     valueOffsetMapper, walk,
@@ -108,6 +109,7 @@ export function validate(
     checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
     checkUnused(ctx);
+    checkVersionRequirements(ctx);
     if (host) {
         checkSecurityContext(ctx, host);
     }
@@ -527,6 +529,27 @@ function checkSecurityContext(ctx: Context, host: SecurityHost): void {
             severity: 'information',
             code: 'securityContext',
         });
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Version requirements
+// ----------------------------------------------------------------------------
+
+/**
+ * Marks a required version of dsc, or of a resource, that this computer doesn't have. dsc refuses
+ * to run such a document here. It may well be written to run somewhere else, so this is a warning.
+ */
+function checkVersionRequirements(ctx: Context): void {
+    for (const requirement of versionRequirements(ctx.parsed, ctx.model, ctx.knowledge)) {
+        if (requirement.met === false) {
+            ctx.out.push({
+                ...requirement.range,
+                message: unmetVersionMessage(requirement),
+                severity: 'warning',
+                code: requirement.resource ? 'unsatisfiedRequireVersion' : 'dscVersionUnsatisfied',
+            });
+        }
     }
 }
 
