@@ -1,7 +1,7 @@
 // Copyright (c) LibreDsc.
 // Licensed under the MIT License.
 
-import { Document, Node, Pair, Scalar, YAMLMap, YAMLSeq, isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml';
+import { Alias, Document, Node, Pair, Scalar, YAMLMap, YAMLSeq, isAlias, isMap, isPair, isScalar, isSeq, parseDocument, visit } from 'yaml';
 import { OffsetRange, PathSegment } from '../types';
 import { LineIndex } from './text';
 
@@ -267,6 +267,23 @@ export function walk(parsed: ParsedDocument, visitor: Visitor): void {
         }
     };
     visit(parsed.doc.contents, [], undefined, 0);
+}
+
+/** An alias (`*name`) and the node its anchor (`&name`) is on; `undefined` when there is no such anchor. */
+export interface AliasLink {
+    alias: Alias;
+    target: Node | undefined;
+}
+
+/** Every alias in the document, also those in keys, in document order. */
+export function aliasLinks(parsed: ParsedDocument): AliasLink[] {
+    const links: AliasLink[] = [];
+    visit(parsed.doc, {
+        Alias(_key, alias) {
+            links.push({ alias, target: alias.resolve(parsed.doc) });
+        },
+    });
+    return links;
 }
 
 /**
@@ -549,5 +566,5 @@ export function valueOffsetMapper(parsed: ParsedDocument, scalar: Scalar): ((val
     return (valueOffset: number) => offsets[Math.max(0, Math.min(valueOffset, offsets.length - 1))];
 }
 
-export { isMap, isPair, isScalar, isSeq };
+export { isAlias, isMap, isPair, isScalar, isSeq };
 export type { Node, Pair, Scalar, YAMLMap, YAMLSeq };

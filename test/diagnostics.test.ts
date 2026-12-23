@@ -208,7 +208,8 @@ resources:
     });
 
     describe('expressions', () => {
-        const doc = `${SCHEMA_LINE}\nparameters:\n  prefix:\n    type: string\nvariables:\n  region: west\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
+        // The first instance reads the parameter and the variable, so that they are not reported as unused.
+        const doc = `${SCHEMA_LINE}\nparameters:\n  prefix:\n    type: string\nvariables:\n  region: west\nresources:\n  - name: uses\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[concat(parameters('prefix'), variables('region'))]"\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: `;
 
         it('reports unknown functions on the function name', () => {
             const text = `${doc}"[concatt('a', 'b')]"\n`;
@@ -416,6 +417,214 @@ resources:
             const repaired = fixed(text, only(check(text, { isJson: true })));
             assert.deepStrictEqual(JSON.parse(repaired).resources[0].dependsOn, ["[resourceId('Microsoft.Windows/Service', 'svc')]"]);
             assert.deepStrictEqual(check(repaired, { isJson: true }), []);
+        });
+    });
+
+    describe('unused parameters and variables', () => {
+        const unused = (diagnostics: DiagnosticSpec[]): string[] =>
+            diagnostics.filter(diagnostic => diagnostic.code === 'unusedParameter' || diagnostic.code === 'unusedVariable').map(diagnostic => diagnostic.message);
+
+        it('marks a parameter and a variable that nothing reads, and removes them', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  environment:
+    type: string
+    defaultValue: dev
+  instanceCount:               # never used
+    type: int
+    defaultValue: 2
+variables:
+  unusedRegion: westeurope     # never used
+resources:
+  - name: Show
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: "[parameters('environment')]"
+`;
+            const diagnostics = check(text);
+            assert.deepStrictEqual(codes(diagnostics), ['unusedParameter', 'unusedVariable']);
+            const [parameter, variable] = diagnostics;
+            assert.strictEqual(parameter.message, "Parameter 'instanceCount' is never used.");
+            assert.strictEqual(variable.message, "Variable 'unusedRegion' is never used.");
+            // Faded, not underlined; and it is the whole definition that fades.
+            assert.deepStrictEqual([parameter.severity, parameter.unnecessary], ['hint', true]);
+            assert.strictEqual(text.slice(parameter.start, parameter.end), 'instanceCount:               # never used\n    type: int\n    defaultValue: 2');
+            assert.strictEqual(text.slice(variable.start, variable.end), 'unusedRegion: westeurope');
+
+            const withoutParameter = fixed(text, parameter);
+            assert.ok(withoutParameter.includes('    defaultValue: dev\nvariables:\n  unusedRegion'));
+            // The only variable takes the section with it, which would be left empty.
+            const clean = fixed(withoutParameter, only(check(withoutParameter)));
+            assert.ok(clean.includes('    defaultValue: dev\nresources:\n'));
+            assert.deepStrictEqual(check(clean), []);
+        });
+
+        it('counts what expressions read anywhere but in a user-defined function', () => {
+            const text = `${SCHEMA_LINE}
+parameters:
+  who:
+    type: string
+    defaultValue: you
+  size:
+    type: int
+    defaultValue: "[variables('base')]"
+variables:
+  base: 1
+  label: "[concat('n-', string(parameters('size')))]"
+functions:
+  - namespace: My
+    members:
+      greet:
+        parameters:
+          - name: who
+            type: string
+        output:
+          type: string
+          value: "[concat('hi ', parameters('who'))]"
+resources: []
+outputs:
+  text:
+    type: string
+    value: "[variables('label')]"
+`;
+            // `who` is only read inside the function, where it is the function's own parameter.
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'who' is never used."]);
+        });
+
+        it('reports nothing when the name that is read is worked out or still being typed', () => {
+            const doc = (expression: string): string =>
+                `${SCHEMA_LINE}\nparameters:\n  a:\n    type: string\n    defaultValue: x\nvariables:\n  b: y\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "${expression}"\n`;
+            assert.deepStrictEqual(unused(check(doc("[concat('a', 'b')]"))), ["Parameter 'a' is never used.", "Variable 'b' is never used."]);
+            // Any parameter could be the one that is read.
+            assert.deepStrictEqual(unused(check(doc("[parameters(variables('b'))]"))), []);
+            // The name of the variable isn't finished, so the variables are not judged yet.
+            assert.deepStrictEqual(unused(check(doc("[concat(variables('"))), ["Parameter 'a' is never used."]);
+        });
+
+        it('removes an entry from JSON and flow mappings with one comma, and the last line of a document', () => {
+            const json = JSON.stringify({
+                $schema: 'https://aka.ms/dsc/schemas/v3/bundled/config/document.json',
+                parameters: {
+                    first: { type: 'string', defaultValue: 'a' },
+                    used: { type: 'string', defaultValue: 'b' },
+                    last: { type: 'int', defaultValue: 1 },
+                },
+                resources: [{ name: 'one', type: 'Microsoft.DSC.Debug/Echo', properties: { output: "[parameters('used')]" } }],
+            }, null, 2);
+            const diagnostics = check(json, { isJson: true });
+            assert.deepStrictEqual(codes(diagnostics), ['unusedParameter', 'unusedParameter']);
+            assert.deepStrictEqual(Object.keys(JSON.parse(fixed(json, diagnostics[0])).parameters), ['used', 'last']);
+            assert.deepStrictEqual(Object.keys(JSON.parse(fixed(json, diagnostics[1])).parameters), ['first', 'used']);
+            // The lines that stay keep their indentation.
+            assert.ok(fixed(json, diagnostics[0]).includes('"parameters": {\n    "used": {'));
+
+            const flow = `${SCHEMA_LINE}\nvariables: { only: 1 }\nresources: []\n`;
+            assert.strictEqual(fixed(flow, only(check(flow))), `${SCHEMA_LINE}\nvariables: {  }\nresources: []\n`);
+
+            const tail = `${SCHEMA_LINE}\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[variables('a')]"\nvariables:\n  a: 1\n  b: 2`;
+            assert.strictEqual(fixed(tail, only(check(tail))), tail.slice(0, -'\n  b: 2'.length));
+        });
+
+        it('takes the comma behind the only entry of a flow mapping along', () => {
+            for (const entry of ['only: 1,', 'only: 1 ,', 'only: { a: 1 },']) {
+                const text = `${SCHEMA_LINE}\nvariables: { ${entry} }\nresources: []\n`;
+                const repaired = fixed(text, only(check(text)));
+                assert.strictEqual(repaired, `${SCHEMA_LINE}\nvariables: {  }\nresources: []\n`);
+                assert.deepStrictEqual(parse(repaired).doc.errors, []);
+            }
+            // With more entries the comma that is left still has an entry in front of it.
+            const more = `${SCHEMA_LINE}\nvariables: { a: 1, b: 2, }\nresources: []\n`;
+            assert.deepStrictEqual(check(more).map(diagnostic => fixed(more, diagnostic)), [
+                `${SCHEMA_LINE}\nvariables: { b: 2, }\nresources: []\n`,
+                `${SCHEMA_LINE}\nvariables: { a: 1, }\nresources: []\n`,
+            ]);
+        });
+
+        it('counts what an expression behind a YAML alias reads', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  message: &message "[parameters('environment')]"
+  nested: &nested
+    text: "[variables('label')]"
+    list:
+      - "[variables('item')]"
+parameters:
+  environment:
+    type: string
+    defaultValue: dev
+  spare:
+    type: string
+    defaultValue: x
+variables:
+  label: a
+  item: b
+  spare: c
+resources:
+  - name: Show
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: *message
+  - name: More
+    type: Microsoft.DSC.Debug/Echo
+    properties:
+      output: *nested
+`;
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'spare' is never used.", "Variable 'spare' is never used."]);
+            // Without the aliases nothing reads them: expressions in `metadata` are not worked out.
+            assert.deepStrictEqual(unused(check(text.replace('*message', 'hi').replace('*nested', 'hi'))).length, 5);
+        });
+
+        it('counts an alias in a user-defined function as the function reading its own parameter', () => {
+            const text = `${SCHEMA_LINE}
+metadata:
+  who: &who "[parameters('who')]"
+parameters:
+  who:
+    type: string
+    defaultValue: you
+functions:
+  - namespace: My
+    members:
+      greet:
+        parameters:
+          - name: who
+            type: string
+        output:
+          type: string
+          value: *who
+resources: []
+`;
+            assert.deepStrictEqual(unused(check(text)), ["Parameter 'who' is never used."]);
+        });
+
+        it('copes with an alias inside the value of its own anchor', () => {
+            const text = `${SCHEMA_LINE}\nvariables:\n  a: 1\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties: &loop\n      output: "[variables('a')]"\n      again: *loop\n  - name: two\n    type: Microsoft.DSC.Debug/Echo\n    properties: *loop\n`;
+            assert.deepStrictEqual(unused(check(text)), []);
+        });
+
+        it('offers no removal when an alias elsewhere needs an anchor of the entry', () => {
+            const doc = (variables: string): string =>
+                `${SCHEMA_LINE}\nvariables:\n${variables}resources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: "[variables('used')]"\n`;
+            // Removing `unused` would leave `*shared` without its anchor.
+            const shared = only(check(doc('  unused: &shared 1\n  used: *shared\n')));
+            assert.strictEqual(shared.message, "Variable 'unused' is never used.");
+            assert.strictEqual(shared.fixes, undefined);
+            // The same when the anchor is deeper in the entry, or on its key.
+            assert.strictEqual(only(check(doc('  unused:\n    deep: &shared 1\n  used: *shared\n'))).fixes, undefined);
+            assert.strictEqual(only(check(doc('  &shared unused: 1\n  used: *shared\n'))).fixes, undefined);
+            // And in a flow mapping, and when the section would go along with its only entry.
+            const flow = doc('').replace('variables:\n', 'variables: { unused: &shared 1, used: *shared }\n');
+            assert.strictEqual(only(check(flow)).fixes, undefined);
+            const section = `${SCHEMA_LINE}\nvariables:\n  unused: &shared 1\nresources:\n  - name: one\n    type: Microsoft.DSC.Debug/Echo\n    properties:\n      output: *shared\n`;
+            assert.strictEqual(only(check(section)).fixes, undefined);
+
+            // An anchor that only the entry itself uses, or that is defined again before it is used, goes with it.
+            const own = doc('  unused:\n    a: &shared 1\n    b: *shared\n  used: 2\n');
+            assert.strictEqual(fixed(own, only(check(own))), doc('  used: 2\n'));
+            const again = doc('  unused: &shared 1\n  other: &shared 2\n  used: *shared\n');
+            const [first, second] = check(again);
+            assert.strictEqual(fixed(again, first), doc('  other: &shared 2\n  used: *shared\n'));
+            assert.strictEqual(second.fixes, undefined);
         });
     });
 

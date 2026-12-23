@@ -8,12 +8,13 @@ import {
 } from '../schemaUtils';
 import { allFunctions, yamlScalar } from './completions';
 import { DocModel, InstanceInfo, buildModel, instanceForPath } from './docModel';
-import { CallNode, EXPRESSION_SECTIONS, fromServerAst, isExpression, parseExpression } from './expressions';
+import { CallNode, EXPRESSION_SECTIONS, ParsedExpression, fromServerAst, isExpression, parseExpression } from './expressions';
 import { IncludeFileChecker, IncludePathIssue, collectIncludePaths } from './includePaths';
 import { ResourceRef, acceptedKinds, argumentKinds, referenceTarget, referencedState, resolveAccessors, resourceIdOf } from './references';
 import { SecurityHost, securityMismatch, securityRemedy, unmetSecurityRequirements } from './securityContext';
 import {
-    Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, findPair, isMap, isPair, isScalar, isSeq, keyOf, rangeOf, valueOffsetMapper, walk,
+    AliasLink, Node, Pair, ParsedDocument, YAMLMap, YAMLSeq, aliasLinks, findPair, isAlias, isMap, isPair, isScalar, isSeq, keyOf, rangeOf,
+    valueOffsetMapper, walk,
 } from './yamlDoc';
 import type { Scalar } from 'yaml';
 
@@ -36,6 +37,15 @@ export interface DiagnosticSpec extends OffsetRange {
     fixes?: FixSpec[];
     /** Render as deprecated (struck through). */
     deprecated?: boolean;
+    /** Render as not needed (faded). */
+    unnecessary?: boolean;
+}
+
+/** The parameters or variables that expressions read. */
+interface Usage {
+    names: Set<string>;
+    /** Some name is worked out by an expression, or still being typed, so any of them could be read. */
+    computed: boolean;
 }
 
 interface Context {
@@ -50,6 +60,10 @@ interface Context {
     parsedExpressions?: ReadonlyMap<string, ExpressionParseResult>;
     /** The written-out `dependsOn` entries of the instances looked at so far. */
     dependencies: Map<InstanceInfo, ResourceRef[]>;
+    /** What the expressions looked at so far read. */
+    usage: Record<'parameters' | 'variables', Usage>;
+    /** The aliases of the document, looked up the first time a fix needs them. */
+    aliases?: AliasLink[];
     out: DiagnosticSpec[];
 }
 
@@ -85,6 +99,7 @@ export function validate(
         eol: parsed.text.includes('\r\n') ? '\r\n' : '\n',
         parsedExpressions,
         dependencies: new Map(),
+        usage: { parameters: { names: new Set(), computed: false }, variables: { names: new Set(), computed: false } },
         out: [],
     };
 
@@ -92,6 +107,7 @@ export function validate(
     checkInstances(ctx);
     checkIncludePaths(ctx, includeChecker);
     checkExpressions(ctx);
+    checkUnused(ctx);
     if (host) {
         checkSecurityContext(ctx, host);
     }
@@ -707,6 +723,18 @@ function dependsOnFix(ctx: Context, instance: InstanceInfo, target: InstanceInfo
     return fix(lineEndOf(Math.max(valueRange.start, valueRange.end - 1)), `${ctx.eol}${indent}dependsOn:${ctx.eol}${indent}  - ${entry}`);
 }
 
+/** A value as an expression: what `dsc` made of it when that is known, what is worked out here otherwise. */
+function expressionOf(ctx: Context, value: unknown): ParsedExpression | undefined {
+    if (typeof value !== 'string' || !isExpression(value)) {
+        return undefined;
+    }
+    const serverResult = ctx.parsedExpressions?.get(value);
+    if (serverResult && !serverResult.isExpression) {
+        return undefined;
+    }
+    return serverResult && serverResult.ast !== undefined ? fromServerAst(serverResult) : parseExpression(value);
+}
+
 function checkExpressions(ctx: Context): void {
     const functions = allFunctions(ctx.model, ctx.knowledge);
     const byName = new Map(functions.map(fn => [fn.name, fn]));
@@ -716,8 +744,19 @@ function checkExpressions(ctx: Context): void {
         if (!EXPRESSION_SECTIONS.has(String(path[0]))) {
             return;
         }
+        if (isAlias(node)) {
+            if (path[0] !== 'functions') {
+                noteAliasUsage(ctx, node);
+            }
+            return;
+        }
         if (isSeq(node)) {
             checkUnquotedExpression(ctx, node);
+            // What it would read once it has its quotes counts as read.
+            const unquoted = path[0] !== 'functions' ? unquotedExpression(ctx, node) : undefined;
+            if (unquoted) {
+                noteUsage(ctx, parseExpression(unquoted.source));
+            }
             return;
         }
         if (!isScalar(node) || !isExpression(node.value)) {
@@ -735,19 +774,19 @@ function checkExpressions(ctx: Context): void {
             ctx.out.push({ ...toRange(start, end), message, severity, code, fixes: mapper ? fixes : undefined });
         };
 
-        const serverResult = ctx.parsedExpressions?.get(value);
-        if (serverResult && !serverResult.isExpression) {
+        const expression = expressionOf(ctx, value);
+        if (!expression) {
             return;
         }
-        const expression = serverResult && serverResult.ast !== undefined
-            ? fromServerAst(serverResult)
-            : parseExpression(value);
         for (const error of expression.errors) {
             report(error.start, error.end, `Invalid expression: ${error.message}`, 'expression');
         }
         const complete = expression.errors.length === 0;
         // Inside user-defined functions `parameters()` refers to the function's own parameters.
         const checkReferences = path[0] !== 'functions';
+        if (checkReferences) {
+            noteUsage(ctx, expression);
+        }
 
         for (const call of expression.calls) {
             const target = referenceTarget(call);
@@ -854,6 +893,147 @@ function checkExpressions(ctx: Context): void {
             }
         }
     });
+}
+
+// ----------------------------------------------------------------------------
+// Unused parameters and variables
+// ----------------------------------------------------------------------------
+
+/** Records the parameters and variables that an expression reads. */
+function noteUsage(ctx: Context, expression: ParsedExpression): void {
+    for (const call of expression.calls) {
+        if (call.name !== 'parameters' && call.name !== 'variables') {
+            continue;
+        }
+        const usage = ctx.usage[call.name];
+        const name = call.args[0];
+        if (name?.kind === 'string') {
+            usage.names.add(name.value);
+        }
+        if (name?.kind !== 'string' || expression.errors.length > 0) {
+            usage.computed = true;
+        }
+    }
+}
+
+/**
+ * Records what the value behind an alias reads. The anchor can be in a part of the document where
+ * expressions are not looked at, such as `metadata` or a user-defined function, and the value
+ * still is an expression where the alias puts it.
+ */
+function noteAliasUsage(ctx: Context, node: unknown, seen = new Set<unknown>()): void {
+    const value = isAlias(node) ? node.resolve(ctx.parsed.doc) : node;
+    // An alias can be inside the value of its own anchor.
+    if (!value || seen.has(value)) {
+        return;
+    }
+    seen.add(value);
+    if (isScalar(value)) {
+        const expression = expressionOf(ctx, value.value);
+        if (expression) {
+            noteUsage(ctx, expression);
+        }
+    } else if (isSeq(value)) {
+        const unquoted = unquotedExpression(ctx, value);
+        if (unquoted) {
+            noteUsage(ctx, parseExpression(unquoted.source));
+        }
+        value.items.forEach(item => noteAliasUsage(ctx, item, seen));
+    } else if (isMap(value)) {
+        value.items.forEach(item => noteAliasUsage(ctx, isPair(item) ? item.value : undefined, seen));
+    }
+}
+
+/**
+ * Marks the parameters and variables of the document that no expression reads. They are usually
+ * a leftover, or the other end of a typo. This runs after the expressions have been looked at.
+ */
+function checkUnused(ctx: Context): void {
+    const kinds = [
+        { section: 'parameters', label: 'parameter', code: 'unusedParameter', declared: [...ctx.model.parameters.values()] },
+        { section: 'variables', label: 'variable', code: 'unusedVariable', declared: [...ctx.model.variables.values()] },
+    ] as const;
+    for (const { section, label, code, declared } of kinds) {
+        const usage = ctx.usage[section];
+        const sectionPair = findPair(ctx.parsed.doc.contents, section);
+        if (usage.computed || !sectionPair || !isMap(sectionPair.value)) {
+            continue;
+        }
+        for (const { name, pair } of declared) {
+            const range = usage.names.has(name) ? undefined : pairRange(pair);
+            if (!range) {
+                continue;
+            }
+            ctx.out.push({
+                ...range,
+                message: `${label.charAt(0).toUpperCase()}${label.slice(1)} '${name}' is never used.`,
+                severity: 'hint',
+                code,
+                unnecessary: true,
+                fixes: removeEntryFix(ctx, sectionPair, sectionPair.value, pair, `Remove ${label} '${name}'`),
+            });
+        }
+    }
+}
+
+/** From the key of a pair to the end of its value. */
+function pairRange(pair: Pair<unknown, unknown>): OffsetRange | undefined {
+    const key = rangeOf(pair.key as Node | undefined);
+    return key ? { start: key.start, end: Math.max(key.end, rangeOf(pair.value as Node | null)?.end ?? key.end) } : undefined;
+}
+
+/** Whether the text from `start` to `end` has an anchor (`&name`) that an alias outside of it stands for. */
+function anchorNeeded(ctx: Context, start: number, end: number): boolean {
+    const inside = (node: Node | undefined): boolean => !!node?.range && node.range[0] >= start && node.range[0] < end;
+    ctx.aliases ??= aliasLinks(ctx.parsed);
+    return ctx.aliases.some(({ alias, target }) => inside(target) && !inside(alias));
+}
+
+/**
+ * The fix that takes an entry out of a top-level section such as `parameters`. There is none when
+ * the entry has an anchor that the rest of the document needs.
+ */
+function removeEntryFix(ctx: Context, section: Pair<unknown, unknown>, map: YAMLMap, entry: Pair<unknown, unknown>, title: string): FixSpec[] | undefined {
+    const entries = map.items.filter(isPair);
+    const index = entries.indexOf(entry);
+    const own = pairRange(entry);
+    if (index < 0 || !own) {
+        return undefined;
+    }
+    const remove = (start: number, end: number): FixSpec[] | undefined =>
+        anchorNeeded(ctx, start, end) ? undefined : [{ title, edits: [{ start, end, newText: '' }] }];
+
+    if (ctx.parsed.isJson || map.flow) {
+        // One comma goes along: the one behind the entry, or the one before it when it is the last.
+        const next = index + 1 < entries.length ? pairRange(entries[index + 1]) : undefined;
+        const previous = index > 0 ? pairRange(entries[index - 1]) : undefined;
+        if (next) {
+            return remove(own.start, next.start);
+        }
+        if (previous) {
+            return remove(previous.end, own.end);
+        }
+        // The only entry: a comma behind it would be left with nothing in front of it.
+        const rest = ctx.parsed.text.slice(own.end, rangeOf(map)?.end ?? own.end);
+        return remove(own.start, own.end + (/^\s*,/.exec(rest)?.[0].length ?? 0));
+    }
+
+    // Block style: whole lines go. The only entry takes the section with it, which would be left empty.
+    const lines = ctx.parsed.lines;
+    const start = entries.length === 1 ? rangeOf(section.key as Node | undefined)?.start : own.start;
+    if (start === undefined) {
+        return undefined;
+    }
+    const first = lines.positionAt(start);
+    if (lines.lineText(first.line).slice(0, first.character).trim() !== '') {
+        return undefined;
+    }
+    const lastLine = lines.positionAt(Math.max(own.start, own.end - 1)).line;
+    if (lastLine + 1 < lines.lineCount) {
+        return remove(lines.lineStart(first.line), lines.lineStart(lastLine + 1));
+    }
+    // The last line of the document has no line break behind it; the one before the entry goes instead.
+    return remove(first.line > 0 ? lines.lineEnd(first.line - 1) : 0, lines.lineEnd(lastLine));
 }
 
 // ----------------------------------------------------------------------------

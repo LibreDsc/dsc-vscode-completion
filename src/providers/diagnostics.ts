@@ -204,8 +204,15 @@ export class DscDiagnostics implements vscode.CodeActionProvider, vscode.Disposa
             const diagnostic = new vscode.Diagnostic(range, spec.message, SEVERITIES[spec.severity]);
             diagnostic.source = SOURCE;
             diagnostic.code = spec.code;
+            const tags: vscode.DiagnosticTag[] = [];
             if (spec.deprecated) {
-                diagnostic.tags = [vscode.DiagnosticTag.Deprecated];
+                tags.push(vscode.DiagnosticTag.Deprecated);
+            }
+            if (spec.unnecessary) {
+                tags.push(vscode.DiagnosticTag.Unnecessary);
+            }
+            if (tags.length > 0) {
+                diagnostic.tags = tags;
             }
             if (spec.fixes && spec.fixes.length > 0) {
                 stored.push({ range, code: spec.code, fixes: spec.fixes });
